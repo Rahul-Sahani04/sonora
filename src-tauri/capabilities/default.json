@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Core Tauri events and commands used by the SONORA frontend.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
