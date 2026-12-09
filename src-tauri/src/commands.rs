@@ -14,7 +14,7 @@ pub async fn resolve_lyrics(
     snapshot: &PlaybackSnapshot,
     allow_network: bool,
 ) -> LyricPayload {
-    lrclib::resolve(&state.cache, &state.lrclib, snapshot, allow_network).await
+    lrclib::resolve(&state.cache, &state.lrclib, &state.liriqo, snapshot, allow_network).await
 }
 
 #[tauri::command]

@@ -146,6 +146,10 @@ pub fn build_lines(record: &LyricRecord) -> (LyricStateKind, Vec<LyricLine>) {
         return (LyricStateKind::Instrumental, Vec::new());
     }
 
+    if let Some(liriqo_lines) = record.liriqo_lines.as_ref().filter(|l| !l.is_empty()) {
+        return (LyricStateKind::Synced, liriqo_lines.clone());
+    }
+
     let mut lines = record
         .lyricsfile
         .as_deref()
@@ -237,6 +241,8 @@ mod tests {
             plain_lyrics: None,
             synced_lyrics: Some("[00:01.00]hello world".into()),
             lyricsfile: None,
+            liriqo_lines: None,
+            provider: None,
         };
         let (state, lines) = build_lines(&record);
         assert_eq!(state, LyricStateKind::Synced);
@@ -257,6 +263,8 @@ mod tests {
             plain_lyrics: None,
             synced_lyrics: None,
             lyricsfile: None,
+            liriqo_lines: None,
+            provider: None,
         };
         assert_eq!(build_lines(&record).0, LyricStateKind::Instrumental);
 

@@ -132,8 +132,10 @@ pub struct LyricPayload {
     pub synced_lyrics: Option<String>,
     /// Persisted per track; the frontend adds this in `PlaybackClock`.
     pub offset_ms: i64,
-    /// "cache" | "api:get" | "api:search" | "manual" | "none"
+    /// "cache" | "api:get" | "api:search" | "liriqo" | "manual" | "none"
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -159,6 +161,7 @@ impl LyricPayload {
             synced_lyrics: None,
             offset_ms: 0,
             source: "none".to_string(),
+            provider: None,
             message,
         }
     }
@@ -192,6 +195,12 @@ pub struct LyricRecord {
     /// Raw Lyricsfile YAML; every v1 record is guaranteed to include one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lyricsfile: Option<String>,
+    /// Pre-parsed lines from LiriQo (with native word/syllable timings when available).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liriqo_lines: Option<Vec<LyricLine>>,
+    /// Upstream lyric provider label (e.g. "Apple Music", "NetEase", "LRCLIB").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 /// Beta `/api/v2/search` summary (no lyrics payloads).
@@ -240,5 +249,6 @@ pub struct ApiErrorBody {
 pub struct AppState {
     pub playback: Arc<PlaybackManager>,
     pub lrclib: Arc<LrclibClient>,
+    pub liriqo: Arc<crate::liriqo::LiriqoClient>,
     pub cache: Arc<LyricsCache>,
 }

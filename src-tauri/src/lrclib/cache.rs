@@ -176,6 +176,8 @@ mod tests {
             plain_lyrics: Some("plain".into()),
             synced_lyrics: None,
             lyricsfile: None,
+            liriqo_lines: None,
+            provider: None,
         }
     }
 

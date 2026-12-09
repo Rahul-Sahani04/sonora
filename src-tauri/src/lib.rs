@@ -8,6 +8,7 @@
 
 pub mod adapter;
 pub mod commands;
+pub mod liriqo;
 pub mod lrclib;
 pub mod models;
 pub mod normalization;
@@ -17,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adapter::create_adapter;
+use liriqo::{LiriqoClient, LiriqoConfig};
 use lrclib::{cache::LyricsCache, client::LrclibClient, LrclibConfig};
 use models::{AppState, LyricStateKind};
 use playback::PlaybackManager;
@@ -78,11 +80,16 @@ pub fn run() {
                 LrclibClient::new(LrclibConfig::default())
                     .expect("valid LRCLIB client configuration"),
             );
+            let liriqo = Arc::new(
+                LiriqoClient::new(LiriqoConfig::default())
+                    .expect("valid LiriQo client configuration"),
+            );
             let playback = Arc::new(PlaybackManager::new(create_adapter()));
 
             let state = Arc::new(AppState {
                 playback,
                 lrclib: client,
+                liriqo,
                 cache,
             });
             app.manage(Arc::clone(&state));

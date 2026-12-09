@@ -11,6 +11,7 @@ export interface StageSettings {
   font: StageFont
   fontScale: number      // 0.85 – 1.25
   motionSpeed: number    // 0.6 – 1.6 (multiplier: >1 is faster)
+  syncOffsetMs: number   // -2500 – 2500 (negative delays lyrics to match audio output)
 }
 
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
@@ -22,6 +23,7 @@ export const DEFAULT_STAGE_SETTINGS: StageSettings = {
   font: 'sans',
   fontScale: 1.0,
   motionSpeed: 1.0,
+  syncOffsetMs: -350,
 }
 
 const STORAGE_KEY = 'sonora.stageSettings.v1'
@@ -39,6 +41,7 @@ export function loadStageSettings(): StageSettings {
       particles: clamp(parsed.particles ?? DEFAULT_STAGE_SETTINGS.particles, 0, 1.5),
       fontScale: clamp(parsed.fontScale ?? DEFAULT_STAGE_SETTINGS.fontScale, 0.85, 1.25),
       motionSpeed: clamp(parsed.motionSpeed ?? DEFAULT_STAGE_SETTINGS.motionSpeed, 0.6, 1.6),
+      syncOffsetMs: clamp(parsed.syncOffsetMs ?? DEFAULT_STAGE_SETTINGS.syncOffsetMs, -2500, 2500),
     }
   } catch {
     return DEFAULT_STAGE_SETTINGS

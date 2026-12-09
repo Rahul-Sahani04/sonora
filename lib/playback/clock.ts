@@ -32,6 +32,7 @@ export class PlaybackClock {
   private readonly seekSnapThresholdMs: number
   private clockOffsetMs: number
   private userOffsetMs = 0
+  private globalOffsetMs = 0
   private anchorMs = 0
   private frozenMs: number | null = null
 
@@ -50,8 +51,9 @@ export class PlaybackClock {
       !trackChanged &&
       previous !== null &&
       previousSongTime !== null &&
-      Math.abs(snapshot.positionMs - (previousSongTime - this.userOffsetMs)) >
-        this.seekSnapThresholdMs
+      Math.abs(
+        snapshot.positionMs - (previousSongTime - this.userOffsetMs - this.globalOffsetMs),
+      ) > this.seekSnapThresholdMs
     const resumed = Boolean(previous && !previous.isPlaying && snapshot.isPlaying)
 
     this.snapshot = snapshot
@@ -80,7 +82,7 @@ export class PlaybackClock {
       ? this.frozenMs
       : snapshot.positionMs + (this.now() - this.anchorMs)
 
-    const withOffset = base + this.userOffsetMs
+    const withOffset = base + this.userOffsetMs + this.globalOffsetMs
     return Math.min(Math.max(withOffset, 0), Math.max(snapshot.durationMs, 0))
   }
 
@@ -91,6 +93,15 @@ export class PlaybackClock {
 
   getUserOffsetMs(): number {
     return this.userOffsetMs
+  }
+
+  /** Global audio-latency compensation in ms (negative delays lyrics). */
+  setGlobalOffsetMs(offsetMs: number): void {
+    this.globalOffsetMs = Number.isFinite(offsetMs) ? offsetMs : 0
+  }
+
+  getGlobalOffsetMs(): number {
+    return this.globalOffsetMs
   }
 
   /** Calibration from `playback_clock_anchor`. */

@@ -63,6 +63,7 @@ export async function attachPlayback(
       handlers.onSnapshot(event.payload)
     }),
     await listen<LyricPayload>(EVENTS.lyricsUpdate, (event) => {
+      clock.setUserOffsetMs(event.payload.offsetMs ?? 0)
       handlers.onLyrics(event.payload)
     }),
     await listen<LyricOffsetEvent>(EVENTS.lyricsOffset, (event) => {

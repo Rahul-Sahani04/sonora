@@ -201,6 +201,23 @@ export const StageControls = memo(function StageControls({
                 onChange={(e) => patch('motionSpeed', Number(e.target.value))}
               />
             </label>
+
+            <label className="controls-slider-label">
+              <span className="controls-row-label">
+                <span>Lyric Sync</span>
+                <span className="controls-value">
+                  {settings.syncOffsetMs > 0 ? `+${settings.syncOffsetMs}` : settings.syncOffsetMs} ms
+                </span>
+              </span>
+              <input
+                type="range"
+                min={-2500}
+                max={2500}
+                step={50}
+                value={settings.syncOffsetMs}
+                onChange={(e) => patch('syncOffsetMs', Number(e.target.value))}
+              />
+            </label>
           </div>
 
           <div className="controls-section controls-toggles">

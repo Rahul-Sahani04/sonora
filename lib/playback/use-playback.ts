@@ -88,7 +88,10 @@ export function usePlayback() {
   const refreshLyrics = useCallback(async () => {
     if (!snapshot) return
     const payload = await fetchLyrics(snapshot)
-    if (payload) setLyrics(payload)
+    if (payload) {
+      clockRef.current!.setUserOffsetMs(payload.offsetMs ?? 0)
+      setLyrics(payload)
+    }
   }, [snapshot])
 
   const refreshCandidates = useCallback(async () => {
@@ -100,7 +103,10 @@ export function usePlayback() {
     async (recordId: number) => {
       if (!snapshot) return
       const payload = await selectCandidate(snapshot.trackId, recordId)
-      if (payload) setLyrics(payload)
+      if (payload) {
+        clockRef.current!.setUserOffsetMs(payload.offsetMs ?? 0)
+        setLyrics(payload)
+      }
     },
     [snapshot],
   )

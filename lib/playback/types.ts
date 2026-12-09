@@ -75,8 +75,9 @@ export interface LyricPayload {
   plainLyrics: string | null
   syncedLyrics: string | null
   offsetMs: number
-  /** cache | api:get | api:search | manual | none */
+  /** cache | api:get | api:search | liriqo | manual | none */
   source: string
+  provider?: string | null
   message?: string | null
 }
 
@@ -106,4 +107,5 @@ export const EMPTY_LYRICS: LyricPayload = {
   syncedLyrics: null,
   offsetMs: 0,
   source: 'none',
+  provider: null,
 }

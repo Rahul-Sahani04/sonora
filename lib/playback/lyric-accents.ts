@@ -124,19 +124,65 @@ export function detectLocationPlace(text: string): string | null {
   return null
 }
 
+function pseudoRandom(seed: number): number {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453
+  return x - Math.floor(x)
+}
+
+function rawCandidate(index: number, attempt: number): [number, number] {
+  const rx = pseudoRandom(index * 31 + attempt * 17 + 3)
+  const ry = pseudoRandom(index * 47 + attempt * 23 + 11)
+  return [
+    Math.round((14 + rx * 72) * 10) / 10,
+    Math.round((20 + ry * 56) * 10) / 10,
+  ]
+}
+
+const positionCache = new Map<number, [number, number]>()
+
 /**
- * Generate smooth, well-spaced star coordinates [x%, y%] for Constellation mode.
- * Uses a golden-angle harmonic walk so consecutive stars are comfortably separated
- * and never pile onto the same spot.
+ * Generate organic, non-overlapping star coordinates [x%, y%] for Constellation mode.
+ * Uses deterministic pseudo-random candidates and rejects positions too close to
+ * recent stars in the 8-word window so the layout stays airy without a rigid pattern.
  */
 export function constellationPosition(index: number): [number, number] {
-  const golden = 2.399963229728653 // ~137.5 deg
-  const angle = index * golden
-  const ring = 0.42 + 0.36 * Math.sin(index * 0.85 + 0.6)
-  const x = 50 + Math.cos(angle) * 34 * ring + Math.sin(index * 1.7) * 5
-  const y = 50 + Math.sin(angle) * 30 * ring + Math.cos(index * 1.3) * 4
-  return [
-    Math.round(Math.max(14, Math.min(86, x)) * 10) / 10,
-    Math.round(Math.max(16, Math.min(84, y)) * 10) / 10,
-  ]
+  const cached = positionCache.get(index)
+  if (cached) return cached
+
+  const neighbors: [number, number][] = []
+  const start = Math.max(0, index - 7)
+  for (let i = start; i < index; i += 1) {
+    neighbors.push(constellationPosition(i))
+  }
+
+  let best: [number, number] = rawCandidate(index, 0)
+  let bestScore = -1
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const cand = rawCandidate(index, attempt)
+    let minDist = Infinity
+    for (const [nx, ny] of neighbors) {
+      // Weight horizontal spacing slightly less than vertical so wide labels don't collide.
+      const dx = (cand[0] - nx) * 0.85
+      const dy = (cand[1] - ny) * 1.25
+      const d = Math.hypot(dx, dy)
+      if (d < minDist) minDist = d
+    }
+    if (minDist > bestScore) {
+      bestScore = minDist
+      best = cand
+    }
+    if (minDist >= 22) break
+  }
+
+  positionCache.set(index, best)
+  return best
+}
+
+/** Deterministic per-star scale variation [0.82 .. 1.38] for organic typography. */
+export function constellationScale(index: number): number {
+  const r = pseudoRandom(index * 73 + 19)
+  // Bias slightly toward normal/small with occasional larger focal words.
+  const curved = Math.pow(r, 1.35)
+  return Math.round((0.82 + curved * 0.56) * 100) / 100
 }

@@ -45,10 +45,11 @@ impl Default for Config {
     }
 }
 
-/// Cache first, then `/api/get`, then search + candidate pick.
+/// Cache first, then LiriQo (for word/syllable sync), then LRCLIB `/api/get` + search.
 pub async fn resolve(
     cache: &cache::LyricsCache,
     client: &LrclibClient,
+    liriqo: &crate::liriqo::LiriqoClient,
     snapshot: &PlaybackSnapshot,
     allow_network: bool,
 ) -> LyricPayload {
@@ -93,7 +94,20 @@ pub async fn resolve(
     let duration_secs = duration_secs(snapshot.duration_ms);
     let album = snapshot.album.as_deref().filter(|a| !a.is_empty());
 
-    // 2. Exact signature lookup.
+    // 2. Try LiriQo first for native word/syllable-level sync across 8 providers.
+    let mut liriqo_plain_fallback: Option<LyricRecord> = None;
+    if let Ok(Some(record)) = liriqo
+        .get_lyrics(&snapshot.title, &snapshot.artist, album, duration_secs)
+        .await
+    {
+        if record.has_word_sync || record.liriqo_lines.is_some() || record.synced_lyrics.is_some() {
+            cache.put(track_id, record.clone());
+            return payload_from(track_id, &record, cache, "liriqo");
+        }
+        liriqo_plain_fallback = Some(record);
+    }
+
+    // 3. Exact LRCLIB signature lookup.
     match client
         .get_by_signature(&snapshot.title, &snapshot.artist, album, duration_secs)
         .await
@@ -137,6 +151,11 @@ pub async fn resolve(
         };
     }
 
+    if let Some(record) = liriqo_plain_fallback {
+        cache.put(track_id, record.clone());
+        return payload_from(track_id, &record, cache, "liriqo");
+    }
+
     // A deliberately cached miss avoids hammering LRCLIB for the same missing
     // track every few seconds.
     cache.mark_not_found(track_id);
@@ -175,6 +194,7 @@ pub fn payload_from(
         synced_lyrics: record.synced_lyrics.clone(),
         offset_ms: cache.get_offset(track_id),
         source: source.to_string(),
+        provider: record.provider.clone().or_else(|| Some("LRCLIB".to_string())),
         message: None,
     }
 }
