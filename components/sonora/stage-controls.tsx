@@ -1,0 +1,233 @@
+'use client'
+
+import { RotateCcw, SlidersHorizontal, X } from 'lucide-react'
+import { memo, useEffect, useRef } from 'react'
+import type { CSSProperties } from 'react'
+import type { StageAccent } from './stage-canvas'
+import {
+  DEFAULT_STAGE_SETTINGS,
+  type StageFont,
+  type StageSettings,
+} from '@/lib/playback/stage-settings'
+
+interface StageControlsProps {
+  open: boolean
+  onToggle: () => void
+  onClose: () => void
+  settings: StageSettings
+  onChange: (next: StageSettings) => void
+  accentOptions: { id: StageAccent; label: string; swatch: string }[]
+}
+
+const FONT_OPTIONS: { id: StageFont; label: string }[] = [
+  { id: 'sans', label: 'Sans' },
+  { id: 'editorial', label: 'Serif' },
+  { id: 'mono', label: 'Mono' },
+]
+
+export const StageControls = memo(function StageControls({
+  open,
+  onToggle,
+  onClose,
+  settings,
+  onChange,
+  accentOptions,
+}: StageControlsProps) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [open, onClose])
+
+  const patch = <K extends keyof StageSettings>(key: K, value: StageSettings[K]) => {
+    onChange({ ...settings, [key]: value })
+  }
+
+  return (
+    <div className="controls-anchor" ref={wrapRef}>
+      <button
+        type="button"
+        className={`controls-trigger ${open ? 'is-open' : ''}`}
+        aria-expanded={open}
+        aria-controls="stage-controls-popover"
+        onClick={onToggle}
+      >
+        <SlidersHorizontal size={13} />
+        <span>Customize</span>
+      </button>
+
+      {open ? (
+        <div
+          id="stage-controls-popover"
+          className="controls-popover"
+          role="dialog"
+          aria-label="Stage appearance and animation controls"
+        >
+          <div className="controls-header">
+            <span>STAGE &amp; MOTION</span>
+            <div className="controls-header-actions">
+              <button
+                type="button"
+                className="controls-icon-btn"
+                title="Reset defaults"
+                aria-label="Reset defaults"
+                onClick={() => onChange(DEFAULT_STAGE_SETTINGS)}
+              >
+                <RotateCcw size={12} />
+              </button>
+              <button
+                type="button"
+                className="controls-icon-btn"
+                title="Close"
+                aria-label="Close controls"
+                onClick={onClose}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+
+          <div className="controls-section">
+            <div className="controls-row-label">
+              <span>Glow Accent</span>
+              <span className="controls-value">{settings.accent}</span>
+            </div>
+            <div className="controls-swatches" role="group" aria-label="Glow color">
+              {accentOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-label={opt.label}
+                  aria-pressed={settings.accent === opt.id}
+                  className={`accent-swatch ${settings.accent === opt.id ? 'is-active' : ''}`}
+                  style={{ '--swatch-color': opt.swatch } as CSSProperties}
+                  onClick={() => patch('accent', opt.id)}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="controls-section">
+            <div className="controls-row-label">
+              <span>Font Style</span>
+              <span className="controls-value">{settings.font}</span>
+            </div>
+            <div className="controls-segmented" role="group" aria-label="Lyric font">
+              {FONT_OPTIONS.map((font) => (
+                <button
+                  key={font.id}
+                  type="button"
+                  aria-pressed={settings.font === font.id}
+                  className={`controls-seg-btn ${settings.font === font.id ? 'is-active' : ''}`}
+                  onClick={() => patch('font', font.id)}
+                >
+                  {font.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="controls-section">
+            <label className="controls-slider-label">
+              <span className="controls-row-label">
+                <span>Edge Glow</span>
+                <span className="controls-value">{Math.round(settings.edgeGlow * 100)}%</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={settings.edgeGlow}
+                onChange={(e) => patch('edgeGlow', Number(e.target.value))}
+              />
+            </label>
+
+            <label className="controls-slider-label">
+              <span className="controls-row-label">
+                <span>Particles</span>
+                <span className="controls-value">{Math.round(settings.particles * 100)}%</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={settings.particles}
+                onChange={(e) => patch('particles', Number(e.target.value))}
+              />
+            </label>
+
+            <label className="controls-slider-label">
+              <span className="controls-row-label">
+                <span>Type Scale</span>
+                <span className="controls-value">{Math.round(settings.fontScale * 100)}%</span>
+              </span>
+              <input
+                type="range"
+                min={0.85}
+                max={1.25}
+                step={0.05}
+                value={settings.fontScale}
+                onChange={(e) => patch('fontScale', Number(e.target.value))}
+              />
+            </label>
+
+            <label className="controls-slider-label">
+              <span className="controls-row-label">
+                <span>Animation Speed</span>
+                <span className="controls-value">{settings.motionSpeed.toFixed(1)}x</span>
+              </span>
+              <input
+                type="range"
+                min={0.6}
+                max={1.6}
+                step={0.1}
+                value={settings.motionSpeed}
+                onChange={(e) => patch('motionSpeed', Number(e.target.value))}
+              />
+            </label>
+          </div>
+
+          <div className="controls-section controls-toggles">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.showGrid}
+              className={`controls-toggle ${settings.showGrid ? 'is-on' : ''}`}
+              onClick={() => patch('showGrid', !settings.showGrid)}
+            >
+              <span>Stage Grid</span>
+              <i className="toggle-pill" aria-hidden="true"><b /></i>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.showAccents}
+              className={`controls-toggle ${settings.showAccents ? 'is-on' : ''}`}
+              onClick={() => patch('showAccents', !settings.showAccents)}
+            >
+              <span>Emojis &amp; Map Cards</span>
+              <i className="toggle-pill" aria-hidden="true"><b /></i>
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+})
