@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildEmojiIndex,
   constellationPosition,
   detectLocationPlace,
   isEditorialWord,
@@ -35,5 +36,19 @@ describe('lyric-accents', () => {
     expect(a[1]).toBeGreaterThanOrEqual(16)
     expect(a[1]).toBeLessThanOrEqual(84)
     expect(a).not.toEqual(b)
+  })
+
+  it('indexes emoji-data-list entries while skipping stop-words and flags', () => {
+    buildEmojiIndex([
+      { id: 'rocket', emoji: '🚀', keywords: ['space', 'launch'], category: 'travel' },
+      { id: 'us', emoji: '🇺🇸', keywords: ['flag', 'america'], category: 'flags' },
+      { id: 'smile', emoji: '😄', keywords: ['happy', 'like', 'going'], category: 'people' },
+    ])
+    expect(wordEmoji('rocket')).toBe('🚀')
+    expect(wordEmoji('space')).toBe('🚀')
+    expect(wordEmoji('happy')).toBe('😄')
+    expect(wordEmoji('america')).toBeNull()
+    expect(wordEmoji('like')).toBeNull()
+    expect(wordEmoji('going')).toBeNull()
   })
 })

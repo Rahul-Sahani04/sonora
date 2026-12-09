@@ -75,6 +75,88 @@ const WORD_EMOJI_MAP: Record<string, string> = {
   cash: '💸',
 }
 
+export interface EmojiListEntry {
+  id: string
+  emoji: string
+  keywords?: string[]
+  category?: string
+}
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her',
+  'was', 'one', 'our', 'out', 'has', 'his', 'how', 'its', 'let', 'may', 'new',
+  'now', 'old', 'see', 'way', 'who', 'did', 'get', 'got', 'him', 'too', 'use',
+  'with', 'this', 'that', 'from', 'they', 'have', 'been', 'what', 'when',
+  'make', 'like', 'just', 'know', 'take', 'into', 'your', 'some', 'them',
+  'than', 'then', 'look', 'only', 'come', 'over', 'also', 'back', 'after',
+  'very', 'even', 'most', 'more', 'much', 'such', 'here', 'there', 'where',
+  'will', 'would', 'could', 'should', 'about', 'going', 'gonna', 'wanna',
+  'dont', 'cant', 'wont', 'feel', 'feels', 'said', 'says', 'tell', 'told',
+  'want', 'need', 'keep', 'kept', 'away', 'down', 'high', 'long', 'good',
+  'well', 'time', 'yeah', 'ooh', 'ahh', 'hey', 'man', 'men', 'woman',
+  'women', 'face', 'hand', 'person', 'people', 'symbol', 'sign', 'button',
+  'arrow', 'square', 'circle', 'blue', 'red', 'green', 'yellow', 'black',
+  'white', 'orange', 'purple', 'brown', 'dark', 'light', 'left', 'right',
+])
+
+const DYNAMIC_EMOJI_MAP = new Map<string, string>()
+let emojiLoadPromise: Promise<boolean> | null = null
+
+/** Index `public/emoji-data-list.json` into `DYNAMIC_EMOJI_MAP`. */
+export function buildEmojiIndex(entries: EmojiListEntry[]): void {
+  // Pass 1: exact `id` matches (highest signal).
+  for (const entry of entries) {
+    if (!entry.emoji || entry.category === 'flags') continue
+    const idKey = entry.id.toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (
+      idKey.length >= 3 &&
+      /^[a-z]+$/.test(idKey) &&
+      !STOP_WORDS.has(idKey) &&
+      !WORD_EMOJI_MAP[idKey] &&
+      !DYNAMIC_EMOJI_MAP.has(idKey)
+    ) {
+      DYNAMIC_EMOJI_MAP.set(idKey, entry.emoji)
+    }
+  }
+  // Pass 2: single-word alphabetic keywords.
+  for (const entry of entries) {
+    if (!entry.emoji || entry.category === 'flags' || !entry.keywords) continue
+    for (const kw of entry.keywords) {
+      const key = kw.toLowerCase().replace(/[^a-z0-9]/g, '')
+      if (
+        key.length >= 3 &&
+        /^[a-z]+$/.test(key) &&
+        !STOP_WORDS.has(key) &&
+        !WORD_EMOJI_MAP[key] &&
+        !DYNAMIC_EMOJI_MAP.has(key)
+      ) {
+        DYNAMIC_EMOJI_MAP.set(key, entry.emoji)
+      }
+    }
+  }
+}
+
+/** Lazily fetch `/emoji-data-list.json` once in the browser. */
+export function loadEmojiIndex(): Promise<boolean> {
+  if (DYNAMIC_EMOJI_MAP.size > 0) return Promise.resolve(true)
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return Promise.resolve(false)
+  }
+  if (!emojiLoadPromise) {
+    emojiLoadPromise = fetch('/emoji-data-list.json')
+      .then((res) => (res.ok ? (res.json() as Promise<EmojiListEntry[]>) : []))
+      .then((entries) => {
+        if (Array.isArray(entries) && entries.length > 0) {
+          buildEmojiIndex(entries)
+          return true
+        }
+        return false
+      })
+      .catch(() => false)
+  }
+  return emojiLoadPromise
+}
+
 /**
  * Return an inline emoji accent for vivid lyric words, or null if none matches.
  * Strips surrounding punctuation before lookup.
@@ -82,7 +164,7 @@ const WORD_EMOJI_MAP: Record<string, string> = {
 export function wordEmoji(rawWord: string): string | null {
   const cleaned = rawWord.toLowerCase().replace(/[^a-z0-9]/g, '')
   if (!cleaned) return null
-  return WORD_EMOJI_MAP[cleaned] ?? null
+  return WORD_EMOJI_MAP[cleaned] ?? DYNAMIC_EMOJI_MAP.get(cleaned) ?? null
 }
 
 /**
@@ -92,7 +174,7 @@ export function isEditorialWord(rawWord: string): boolean {
   const cleaned = rawWord.toLowerCase().replace(/[^a-z0-9]/g, '')
   if (!cleaned) return false
   if (/^\d+$/.test(cleaned)) return true
-  return Boolean(WORD_EMOJI_MAP[cleaned])
+  return Boolean(WORD_EMOJI_MAP[cleaned] ?? DYNAMIC_EMOJI_MAP.get(cleaned))
 }
 
 const LOCATION_MATCHERS: { pattern: RegExp; label: string }[] = [

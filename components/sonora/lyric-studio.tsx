@@ -11,6 +11,7 @@ import {
   constellationScale,
   detectLocationPlace,
   isEditorialWord,
+  loadEmojiIndex,
   wordEmoji,
 } from '@/lib/playback/lyric-accents'
 import {
@@ -58,9 +59,13 @@ export function LyricStudio() {
   const [theme, setTheme] = useState<Theme>('constellation')
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
   const [controlsOpen, setControlsOpen] = useState(false)
+  const [, setEmojiReady] = useState(false)
 
   useEffect(() => {
     setSettings(loadStageSettings())
+    void loadEmojiIndex().then((loaded) => {
+      if (loaded) setEmojiReady(true)
+    })
   }, [])
 
   useEffect(() => {
