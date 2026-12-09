@@ -123,7 +123,11 @@ pnpm tauri:build   # signed/notarized as configured in tauri.conf.json
 
 `LyricStudio` is now connected: it calls `usePlayback()`, renders `lyrics.lines`
 from the Rust LRCLIB client, highlights using the interpolated `songTimeMs`, and
-has no transport controls (play/pause/seek/next/prev/volume were removed). Run
+has no transport controls (play/pause/seek/next/prev/volume were removed).
+The Star map theme animates word by word: `buildWordCues` distributes each
+line's words across the time until the next line (or uses real Lyricsfile word
+timings), and a sliding queue keeps only the last 5 words plus the current one,
+with anime.js popping each incoming word. Run
 `pnpm tauri:dev` with Spotify open to see live playback — no Spotify login.
 Outside Tauri (plain `pnpm dev`) the stage shows a "Waiting for Spotify" state.
 

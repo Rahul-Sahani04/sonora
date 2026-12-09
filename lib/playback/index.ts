@@ -1,5 +1,6 @@
 export * from './types'
 export * from './normalize'
 export * from './clock'
+export * from './word-cues'
 export * from './bridge'
 export * from './use-playback'

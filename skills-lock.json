@@ -6,6 +6,34 @@
       "skillPath": "SKILL.md",
       "source": "BowTiedSwan/animejs-skills",
       "sourceType": "github"
+    },
+    "hallmark": {
+      "commit": "04977e15f3dfd6ee4b74c887dac3eb52665d6c92",
+      "computedHash": "e5d4ee5cf0af2dcc81a23ef49b587fbfd71236ff9f9df9da12d3bf347e26e572",
+      "skillPath": "skills/hallmark/SKILL.md",
+      "source": "nutlope/hallmark",
+      "sourceType": "github"
+    },
+    "particle-system": {
+      "commit": "e4430a8537dbc7427941ba717a6af4b5e9ca8d32",
+      "computedHash": "2c305b0ad7bc492b32cee3a72cbf210365d256d14719089544f29830d02e93cf",
+      "skillPath": "skills/particle-system/SKILL.md",
+      "source": "iart-ai/webgl-animation-skills",
+      "sourceType": "github"
+    },
+    "shader-glsl": {
+      "commit": "e4430a8537dbc7427941ba717a6af4b5e9ca8d32",
+      "computedHash": "13c6d214108493e085d6b8f8d9a02c1c35b6e03b0408fc39e403b8b7629281ca",
+      "skillPath": "skills/shader-glsl/SKILL.md",
+      "source": "iart-ai/webgl-animation-skills",
+      "sourceType": "github"
+    },
+    "threejs-animation": {
+      "commit": "e4430a8537dbc7427941ba717a6af4b5e9ca8d32",
+      "computedHash": "1ae6ef10e34897deec59f4f2f8e5feaf82251188cf03941ffce789f98b5864d6",
+      "skillPath": "skills/threejs-animation/SKILL.md",
+      "source": "iart-ai/webgl-animation-skills",
+      "sourceType": "github"
     }
   },
   "version": 2

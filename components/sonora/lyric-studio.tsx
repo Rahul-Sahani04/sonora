@@ -1,14 +1,19 @@
 'use client'
 
-import { createTimeline, spring } from 'animejs'
 import { AudioLines } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, RefObject } from 'react'
 
 import { activeLineIndex, activeWordIndex } from '@/lib/playback/clock'
+import type { PlaybackClock } from '@/lib/playback/clock'
+import { buildWordCues, lengthTier, tierClass, type WordCueView } from '@/lib/playback/word-cues'
 import type { LyricLine } from '@/lib/playback/types'
 import { usePlayback } from '@/lib/playback/use-playback'
 
 type Theme = 'constellation' | 'thread' | 'kinetic'
+
+/** Shared with the CSS motion layer (`--ease-out` in globals.css). */
+const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)'
 
 const themeOptions: { id: Theme; label: string; sub: string }[] = [
   { id: 'constellation', label: 'Star map', sub: '01' },
@@ -21,24 +26,14 @@ function formatTime(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-type LengthTier = 'short' | 'medium' | 'long' | 'xlarge'
-
-/** Long lyric lines need fewer neighbours and smaller type to stay readable. */
-function lengthTier(text: string): LengthTier {
-  const size = text.trim().length
-  if (size <= 28) return 'short'
-  if (size <= 48) return 'medium'
-  if (size <= 72) return 'long'
-  return 'xlarge'
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
-
-const tierClass = (text: string) => `lyric-tier-${lengthTier(text)}`
 
 export function LyricStudio() {
   // Live Spotify playback + LRCLIB lyrics come from the Rust backend.
-  const { snapshot, lyrics, songTimeMs, connected } = usePlayback()
+  const { snapshot, lyrics, songTimeMs, connected, clock } = usePlayback()
   const [theme, setTheme] = useState<Theme>('constellation')
-  const paintKey = useRef('')
 
   const durationMs = snapshot?.durationMs ?? 0
   const state = lyrics.state
@@ -57,42 +52,26 @@ export function LyricStudio() {
     ? activeWordIndex(activeLine.words, songTimeMs)
     : -1
 
-  // Animate only when the active lyric or word actually changes.
-  useEffect(() => {
-    const key = `${activeIndex}:${activeWord}:${theme}`
-    if (paintKey.current === key) return
-    paintKey.current = key
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  // Constellation runs on its own word queue; other themes animate whole lines.
+  const wordCues = useMemo(() => buildWordCues(lines, durationMs), [lines, durationMs])
+  const activeCueIndex = useMemo(() => {
+    let index = -1
+    for (let i = 0; i < wordCues.length; i += 1) {
+      if (wordCues[i].timeMs <= songTimeMs) index = i
+      else break
+    }
+    return index
+  }, [wordCues, songTimeMs])
 
-    const target = document.querySelector('[data-active-lyric="true"]')
-    const word = document.querySelector('[data-active-word="true"]')
-    if (!target) return
-
-    const timeline = createTimeline({
-      defaults: { duration: 720, ease: spring({ stiffness: 170, damping: 24 }) },
-    })
-    timeline.add(
-      target,
-      theme === 'constellation'
-        ? { opacity: [0.4, 1] }
-        : { opacity: [0.4, 1], translateY: [14, 0], scale: [0.97, 1] },
-    )
-    if (word) timeline.add(word, { scale: [0.92, 1], opacity: [0.6, 1] }, 80)
-  }, [activeIndex, activeWord, theme])
-
-  // Keep the active line in focus: long lines wrap, so show fewer neighbours.
-  const context = activeLine
-    ? lengthTier(activeLine.text) === 'short'
-      ? 3
-      : lengthTier(activeLine.text) === 'medium'
-        ? 2
-        : 1
-    : 3
-  const visibleOffset = Math.max(0, activeIndex - context)
-  const visibleLines = lines.slice(
-    visibleOffset,
-    Math.min(lines.length, activeIndex + context + 1),
-  )
+  // Long lines wrap, so show fewer neighbours. Kept stable per line so the
+  // themed views below are not re-rendered on every position tick.
+  const stage = useMemo(() => {
+    if (activeIndex < 0) return { offset: 0, rows: lines.slice(0, Math.min(lines.length, 7)) }
+    const tier = lengthTier(lines[activeIndex].text)
+    const context = tier === 'short' ? 3 : tier === 'medium' ? 2 : 1
+    const offset = Math.max(0, activeIndex - context)
+    return { offset, rows: lines.slice(offset, Math.min(lines.length, activeIndex + context + 1)) }
+  }, [lines, activeIndex])
 
   const hasSong = Boolean(
     snapshot &&
@@ -103,7 +82,6 @@ export function LyricStudio() {
   const hasLyrics = lines.length > 0 && (state === 'synced' || state === 'unsynced')
 
   const emptyState = describeState(connected, snapshot?.status, state, lyrics.message, snapshot)
-  const progress = durationMs > 0 ? Math.min(100, (songTimeMs / durationMs) * 100) : 0
   const statusLabel = !connected
     ? 'Not connected'
     : snapshot?.status === 'playing'
@@ -148,20 +126,20 @@ export function LyricStudio() {
           {hasSong && hasLyrics ? (
             <>
               {theme === 'constellation' && (
-                <Constellation lyrics={lines} activeIndex={activeIndex} />
+                <Constellation cues={wordCues} activeCueIndex={activeCueIndex} />
               )}
               {theme === 'thread' && (
                 <MessageThread
-                  lyrics={visibleLines}
+                  lyrics={stage.rows}
                   activeIndex={activeIndex}
-                  offset={visibleOffset}
+                  offset={stage.offset}
                 />
               )}
               {theme === 'kinetic' && (
                 <KineticLyrics
-                  lyrics={visibleLines}
+                  lyrics={stage.rows}
                   activeIndex={activeIndex}
-                  offset={visibleOffset}
+                  offset={stage.offset}
                   activeWord={activeWord}
                 />
               )}
@@ -172,7 +150,7 @@ export function LyricStudio() {
           <div className="stage-caption">
             <span className="caption-dot" />
             {theme === 'constellation'
-              ? 'A SONG, MAPPED IN LIGHT'
+              ? 'WORDS, ONE AT A TIME'
               : theme === 'thread'
                 ? 'A CONVERSATION IN VERSE'
                 : 'WORDS IN MOTION'}
@@ -190,10 +168,7 @@ export function LyricStudio() {
                 role="tab"
                 aria-selected={theme === option.id}
                 className={`mode-option ${theme === option.id ? 'is-selected' : ''}`}
-                onClick={() => {
-                  paintKey.current = ''
-                  setTheme(option.id)
-                }}
+                onClick={() => setTheme(option.id)}
               >
                 <span className="mode-number">{option.sub}</span>{option.label}
               </button>
@@ -228,9 +203,7 @@ export function LyricStudio() {
               {formatTime(songTimeMs)} <span className="topbar-divider">/</span> {formatTime(durationMs)}
             </span>
           </div>
-          <div className="progress-rail" aria-hidden="true">
-            <div className="progress-fill" style={{ width: `${progress}%` }} />
-          </div>
+          <ProgressRail clock={clock} durationMs={durationMs} />
         </div>
 
         <div className="player-tools">
@@ -247,6 +220,46 @@ export function LyricStudio() {
     </main>
   )
 }
+
+/**
+ * The progress rail is the only thing on the page that moves every frame, so
+ * it writes `transform` straight from the playback clock instead of going
+ * through React state. `scaleX` keeps it on the compositor; `width` would
+ * re-lay-out the player on every tick.
+ */
+const ProgressRail = memo(function ProgressRail({
+  clock,
+  durationMs,
+}: {
+  clock: PlaybackClock
+  durationMs: number
+}) {
+  const fillRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    let frame = 0
+    let painted = -1
+    const paint = () => {
+      const progress = durationMs > 0
+        ? Math.min(1, Math.max(0, clock.songTimeMs() / durationMs))
+        : 0
+      const fill = fillRef.current
+      if (fill && Math.abs(progress - painted) > 0.0005) {
+        painted = progress
+        fill.style.transform = `scaleX(${progress})`
+      }
+      frame = requestAnimationFrame(paint)
+    }
+    frame = requestAnimationFrame(paint)
+    return () => cancelAnimationFrame(frame)
+  }, [clock, durationMs])
+
+  return (
+    <div className="progress-rail" aria-hidden="true">
+      <div className="progress-fill" ref={fillRef} />
+    </div>
+  )
+})
 
 function describeState(
   connected: boolean,
@@ -286,7 +299,7 @@ function describeState(
   }
 }
 
-function StageMessage({ title, detail }: { title: string; detail: string }) {
+const StageMessage = memo(function StageMessage({ title, detail }: { title: string; detail: string }) {
   return (
     <div className="stage-message">
       <span className="stage-message-mark">SONORA</span>
@@ -294,17 +307,31 @@ function StageMessage({ title, detail }: { title: string; detail: string }) {
       <span>{detail}</span>
     </div>
   )
-}
+})
 
-function Constellation({ lyrics, activeIndex }: { lyrics: LyricLine[]; activeIndex: number }) {
+const Constellation = memo(function Constellation({ cues, activeCueIndex }: {
+  cues: WordCueView[]
+  activeCueIndex: number
+}) {
   const positions = [
     [18, 30], [33, 19], [54, 28], [73, 17], [83, 43], [64, 52],
     [43, 43], [24, 58], [13, 77], [38, 78], [61, 76], [79, 69],
   ]
-  const start = Math.max(0, activeIndex - 3)
-  const stars = lyrics.slice(start, start + 7).map((lyric, localIndex) => {
-    const index = start + localIndex
-    return { lyric, index, position: positions[index % positions.length] }
+
+  // A queue of the 5 previous words plus the current one. Older stars drop
+  // off the end as new words enter, so the field never fills up.
+  const windowStart = activeCueIndex < 0 ? 0 : Math.max(0, activeCueIndex - 5)
+  const windowEnd = activeCueIndex < 0 ? Math.min(cues.length, 6) : activeCueIndex + 1
+  const stars = cues.slice(windowStart, windowEnd).map((cue, localIndex) => {
+    const index = windowStart + localIndex
+    return {
+      cue,
+      index,
+      distance: activeCueIndex < 0
+        ? index - windowStart + 1
+        : activeCueIndex - index,
+      position: positions[index % positions.length],
+    }
   })
 
   return (
@@ -317,46 +344,54 @@ function Constellation({ lyrics, activeIndex }: { lyrics: LyricLine[]; activeInd
               key={`${node.index}-${next.index}`}
               x1={node.position[0]} y1={node.position[1]}
               x2={next.position[0]} y2={next.position[1]}
-              className={i === Math.min(3, activeIndex - start) ? 'star-line line-active' : 'star-line'}
+              className={node.distance === 1 ? 'star-line line-active' : 'star-line'}
             />
           )
         })}
       </svg>
-      {stars.map(({ lyric, index, position: [x, y] }) => (
-        <div
-          key={`${index}-${lyric.text}`}
-          data-active-lyric={index === activeIndex}
-          className={`star-word ${tierClass(lyric.text)} ${x > 70 ? 'star-edge-right' : x < 25 ? 'star-edge-left' : ''} ${
-            index === activeIndex ? 'star-active' : index < activeIndex ? 'star-past' : 'star-future'
-          }`}
-          style={{ left: `${x}%`, top: `${y}%`, '--distance': Math.abs(index - activeIndex) } as React.CSSProperties}
-        >
-          <span className="star-point" />
-          <span className="star-text">{lyric.text}</span>
-        </div>
-      ))}
+      {stars.map(({ cue, distance, position: [x, y] }) => {
+        const active = activeCueIndex >= 0 && distance === 0
+        return (
+          <div
+            key={cue.key}
+            data-word-key={cue.key}
+            data-active-word={active ? 'true' : undefined}
+            className={`star-word ${tierClass(cue.text)} star-dist-${Math.min(distance, 6)} ${
+              x > 70 ? 'star-edge-right' : x < 25 ? 'star-edge-left' : ''
+            } ${active ? 'star-active' : distance > 0 ? 'star-past' : 'star-future'}`}
+            style={{ left: `${x}%`, top: `${y}%` } as CSSProperties}
+          >
+            <span className="star-point" />
+            <span className="star-text">{cue.text}</span>
+          </div>
+        )
+      })}
       <div className="star-orbit orbit-one" />
       <div className="star-orbit orbit-two" />
       <span className="map-coordinate coordinate-one">LIVE · SPOTIFY</span>
-      <span className="map-coordinate coordinate-two">LRCLIB SYNC</span>
+      <span className="map-coordinate coordinate-two">WORD BY WORD</span>
     </div>
   )
-}
+})
 
-function MessageThread({ lyrics, activeIndex, offset }: {
+const MessageThread = memo(function MessageThread({ lyrics, activeIndex, offset }: {
   lyrics: LyricLine[]
   activeIndex: number
   offset: number
 }) {
+  const listRef = useRef<HTMLDivElement>(null)
+  useSlideIntoPlace(listRef)
+
   return (
     <div className="thread-view" aria-live="off">
-      <div className="messages">
+      <div className="messages" ref={listRef}>
         {lyrics.map((lyric, localIndex) => {
           const index = offset + localIndex
           const current = index === activeIndex
           return (
             <div
               key={`${index}-${lyric.text}`}
+              data-row-key={`${index}-${lyric.text}`}
               data-active-lyric={current}
               className={`message-row ${tierClass(lyric.text)} ${localIndex % 2 === 0 ? 'message-left' : 'message-right'} ${
                 current ? 'message-current' : index < activeIndex ? 'message-old' : ''
@@ -372,9 +407,50 @@ function MessageThread({ lyrics, activeIndex, offset }: {
       </div>
     </div>
   )
+})
+
+/**
+ * The thread window slides by one bubble on every line, which would read as a
+ * hard jump. Measure where each row was before the update and translate the
+ * list back to it, then let it settle: one compositor-only animation for the
+ * whole stack instead of re-layout or per-row motion.
+ */
+function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>) {
+  const previous = useRef<Map<string, number> | null>(null)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+
+    // A running slide holds a transform that would skew the measurement.
+    list.getAnimations().forEach((animation) => animation.cancel())
+
+    const measured = new Map<string, number>()
+    list.querySelectorAll<HTMLElement>('[data-row-key]').forEach((row) => {
+      measured.set(row.dataset.rowKey ?? '', row.getBoundingClientRect().top)
+    })
+    const before = previous.current
+    previous.current = measured
+    if (!before || before.size === 0 || prefersReducedMotion()) return
+
+    let delta = 0
+    for (const [key, top] of measured) {
+      const was = before.get(key)
+      if (was !== undefined) {
+        delta = was - top
+        break
+      }
+    }
+    if (Math.abs(delta) < 1) return
+
+    list.animate(
+      [{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0px)' }],
+      { duration: 460, easing: EASE_OUT, fill: 'none' },
+    )
+  })
 }
 
-function KineticLyrics({ lyrics, activeIndex, offset, activeWord }: {
+const KineticLyrics = memo(function KineticLyrics({ lyrics, activeIndex, offset, activeWord }: {
   lyrics: LyricLine[]
   activeIndex: number
   offset: number
@@ -424,4 +500,4 @@ function KineticLyrics({ lyrics, activeIndex, offset, activeWord }: {
       </div>
     </div>
   )
-}
+})
