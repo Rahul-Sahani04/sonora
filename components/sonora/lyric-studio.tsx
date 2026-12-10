@@ -10,6 +10,7 @@ import {
   constellationPosition,
   constellationScale,
   detectLocationPlace,
+  emojiSeedFor,
   isEditorialWord,
   loadEmojiIndex,
   wordEmoji,
@@ -78,6 +79,10 @@ export function LyricStudio() {
   }
 
   const durationMs = snapshot?.durationMs ?? 0
+  const trackId = snapshot?.trackId ?? ''
+  // Generated once per track so emoji variation is stable while scrubbing
+  // or re-rendering this play, but differs on the next track load.
+  const emojiPlaySalt = useMemo(() => Math.floor(Math.random() * 1_000_000), [trackId])
   const state = lyrics.state
 
   // Unsynced plain lyrics have no timestamps; space them across the song so
@@ -230,6 +235,8 @@ export function LyricStudio() {
                   isPlaying={isPlaying}
                   showAccents={settings.showAccents}
                   providerLabel={lyrics.provider ?? 'LRCLIB'}
+                  trackId={trackId}
+                  emojiPlaySalt={emojiPlaySalt}
                 />
               )}
             </>
@@ -666,13 +673,15 @@ function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>) {
   })
 }
 
-const KineticLyrics = memo(function KineticLyrics({ lyrics, activeIndex, activeWord, isPlaying, showAccents, providerLabel }: {
+const KineticLyrics = memo(function KineticLyrics({ lyrics, activeIndex, activeWord, isPlaying, showAccents, providerLabel, trackId, emojiPlaySalt }: {
   lyrics: LyricLine[]
   activeIndex: number
   activeWord: number
   isPlaying: boolean
   showAccents: boolean
   providerLabel: string
+  trackId: string
+  emojiPlaySalt: number
 }) {
   // Focused 3-line editorial composition: previous context, active center-stage, next cue.
   const centerIdx = activeIndex >= 0 ? activeIndex : 0
@@ -709,7 +718,9 @@ const KineticLyrics = memo(function KineticLyrics({ lyrics, activeIndex, activeW
                   const isSung = active && (activeWord < 0 || tokenIndex <= activeWord)
                   const isUpcoming = active && activeWord >= 0 && tokenIndex > activeWord
                   const trimmed = token.trim()
-                  const emoji = showAccents && active && trimmed ? wordEmoji(trimmed) : null
+                  const emoji = showAccents && active && trimmed
+                    ? wordEmoji(trimmed, emojiSeedFor(trackId, emojiPlaySalt, index, tokenIndex))
+                    : null
                   const editorial = active && trimmed ? isEditorialWord(trimmed) : false
 
                   return (

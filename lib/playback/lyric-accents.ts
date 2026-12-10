@@ -3,76 +3,81 @@
  * Pure functions so they stay deterministic, fast, and easy to unit-test.
  */
 
-const WORD_EMOJI_MAP: Record<string, string> = {
+/**
+ * Curated emoji candidates per lyric word. First entry is the hero emoji
+ * (returned when no seed is given); the rest are alternates a seeded pick
+ * may choose so repeated words don't always show the identical accent.
+ */
+const WORD_EMOJI_CANDIDATES: Record<string, readonly string[]> = {
   // Motion & vehicles (Video 1: "Speedin' car goin' 90 in the rain")
-  car: '🚗',
-  cars: '🚗',
-  drive: '🚗',
-  driving: '🚗',
-  speed: '⚡',
-  speedin: '⚡',
-  speeding: '⚡',
-  fast: '⚡',
-  rain: '🌧️',
-  raining: '🌧️',
-  storm: '⛈️',
-  thunder: '🌩️',
-  lightning: '⚡',
+  car: ['🚗', '🚙', '🏎️'],
+  cars: ['🚗', '🚙', '🏎️'],
+  drive: ['🚗', '🏎️', '🛣️'],
+  driving: ['🚗', '🏎️', '💨'],
+  speed: ['⚡', '💨', '🏎️'],
+  speedin: ['⚡', '💨', '🏎️'],
+  speeding: ['⚡', '💨', '🏎️'],
+  fast: ['⚡', '💨', '🏎️'],
+  rain: ['🌧️', '☔', '🌦️'],
+  raining: ['🌧️', '☔', '🌦️'],
+  storm: ['⛈️', '🌩️', '🌧️'],
+  thunder: ['🌩️', '⛈️', '⚡'],
+  lightning: ['⚡', '🌩️', '⛈️'],
 
   // Heartbreak & emotion (Video 1: "She took my heart, filled it with nothin' but pain")
-  heart: '❤️',
-  hearts: '❤️',
-  heartbeat: '💓',
-  love: '❤️',
-  loving: '❤️',
-  pain: '💔',
-  broken: '💔',
-  ache: '💔',
-  cry: '💧',
-  crying: '💧',
-  tears: '💧',
-  she: '💃',
-  dance: '💃',
-  dancing: '💃',
+  heart: ['❤️', '💓', '💖', '💘'],
+  hearts: ['❤️', '💕', '💖', '💘'],
+  heartbeat: ['💓', '❤️', '💖'],
+  love: ['❤️', '💓', '💖', '💘'],
+  loving: ['❤️', '💖', '💓'],
+  pain: ['💔', '🥀', '😞'],
+  broken: ['💔', '🥀', '🩹'],
+  ache: ['💔', '🥀', '🤕'],
+  cry: ['💧', '😢', '😭'],
+  crying: ['💧', '😢', '😭'],
+  tears: ['💧', '😢', '🥲'],
+  she: ['💃', '👩', '✨'],
+  dance: ['💃', '🕺', '🎶'],
+  dancing: ['💃', '🕺', '🎶'],
 
   // Celestial & night (Video 2: "too close to the stars")
-  star: '✦',
-  stars: '✨',
-  moon: '🌙',
-  moonlight: '🌙',
-  sun: '☀️',
-  sunlight: '☀️',
-  sky: '🌌',
-  night: '🌃',
-  midnight: '🌃',
-  dream: '💭',
-  dreams: '💭',
+  star: ['✦', '⭐', '✨'],
+  stars: ['✨', '⭐', '🌟', '✦'],
+  moon: ['🌙', '🌕', '✨'],
+  moonlight: ['🌙', '✨', '🌕'],
+  sun: ['☀️', '🌞', '✨'],
+  sunlight: ['☀️', '🌞', '✨'],
+  sky: ['🌌', '⭐', '☁️'],
+  night: ['🌃', '🌙', '✨'],
+  midnight: ['🌃', '🌙', '⭐'],
+  dream: ['💭', '🌙', '💤', '✨'],
+  dreams: ['💭', '💤', '🌙', '✨'],
 
   // Luxury & vibe (Video 3: "All VVSs, put you in a necklace")
-  diamond: '💎',
-  diamonds: '💎',
-  vvss: '💎',
-  vvs: '💎',
-  ice: '❄️',
-  gold: '✨',
-  golden: '✨',
-  crown: '👑',
-  king: '👑',
-  queen: '👑',
-  fire: '🔥',
-  burn: '🔥',
-  flame: '🔥',
-  rose: '🌹',
-  roses: '🌹',
-  angel: '🪽',
-  wings: '🪽',
-  eyes: '👀',
-  music: '🎵',
-  song: '🎶',
-  ocean: '🌊',
-  waves: '🌊',
-  money: '💸',
-  cash: '💸',
+  diamond: ['💎', '💍', '✨'],
+  diamonds: ['💎', '💍', '✨'],
+  vvss: ['💎', '💍', '✨'],
+  vvs: ['💎', '💍', '✨'],
+  ice: ['❄️', '🧊', '🥶'],
+  gold: ['✨', '🪙', '👑'],
+  golden: ['✨', '🪙', '👑'],
+  crown: ['👑', '💎', '✨'],
+  king: ['👑', '💎', '✨'],
+  queen: ['👑', '💎', '✨'],
+  fire: ['🔥', '♨️'],
+  burn: ['🔥', '🥵', '♨️'],
+  flame: ['🔥', '🕯️', '✨'],
+  rose: ['🌹', '🥀', '🌺'],
+  roses: ['🌹', '🌺', '🥀'],
+  angel: ['🪽', '😇', '✨'],
+  wings: ['🪽', '🪶', '✨'],
+  eyes: ['👀', '👁️', '✨'],
+  music: ['🎵', '🎶', '🎧'],
+  song: ['🎶', '🎵', '🎤'],
+  ocean: ['🌊', '🐚', '🏖️'],
+  waves: ['🌊', '🏄', '🐚'],
+  money: ['💸', '💰', '🤑'],
+  cash: ['💸', '💵', '💰'],
 }
 
 export interface EmojiListEntry {
@@ -99,8 +104,20 @@ const STOP_WORDS = new Set([
   'white', 'orange', 'purple', 'brown', 'dark', 'light', 'left', 'right',
 ])
 
-const DYNAMIC_EMOJI_MAP = new Map<string, string>()
+const DYNAMIC_EMOJI_MAP = new Map<string, string[]>()
 let emojiLoadPromise: Promise<boolean> | null = null
+
+/** At most this many alternates are kept per dynamic word (hero first). */
+const MAX_DYNAMIC_CANDIDATES = 3
+
+function addDynamicCandidate(key: string, emoji: string): void {
+  const existing = DYNAMIC_EMOJI_MAP.get(key)
+  if (!existing) {
+    DYNAMIC_EMOJI_MAP.set(key, [emoji])
+  } else if (existing.length < MAX_DYNAMIC_CANDIDATES && !existing.includes(emoji)) {
+    existing.push(emoji)
+  }
+}
 
 /** Index `public/emoji-data-list.json` into `DYNAMIC_EMOJI_MAP`. */
 export function buildEmojiIndex(entries: EmojiListEntry[]): void {
@@ -112,13 +129,14 @@ export function buildEmojiIndex(entries: EmojiListEntry[]): void {
       idKey.length >= 3 &&
       /^[a-z]+$/.test(idKey) &&
       !STOP_WORDS.has(idKey) &&
-      !WORD_EMOJI_MAP[idKey] &&
-      !DYNAMIC_EMOJI_MAP.has(idKey)
+      !WORD_EMOJI_CANDIDATES[idKey]
     ) {
-      DYNAMIC_EMOJI_MAP.set(idKey, entry.emoji)
+      addDynamicCandidate(idKey, entry.emoji)
     }
   }
-  // Pass 2: single-word alphabetic keywords.
+  // Pass 2: single-word alphabetic keywords. Entries are visited in file
+  // order, so the first emoji added for a key stays the hero and later
+  // matches become seeded alternates.
   for (const entry of entries) {
     if (!entry.emoji || entry.category === 'flags' || !entry.keywords) continue
     for (const kw of entry.keywords) {
@@ -127,10 +145,9 @@ export function buildEmojiIndex(entries: EmojiListEntry[]): void {
         key.length >= 3 &&
         /^[a-z]+$/.test(key) &&
         !STOP_WORDS.has(key) &&
-        !WORD_EMOJI_MAP[key] &&
-        !DYNAMIC_EMOJI_MAP.has(key)
+        !WORD_EMOJI_CANDIDATES[key]
       ) {
-        DYNAMIC_EMOJI_MAP.set(key, entry.emoji)
+        addDynamicCandidate(key, entry.emoji)
       }
     }
   }
@@ -157,14 +174,64 @@ export function loadEmojiIndex(): Promise<boolean> {
   return emojiLoadPromise
 }
 
+/** Small deterministic string hash (djb2) for seeding emoji picks. */
+function hashString(value: string): number {
+  let hash = 5381
+  for (let i = 0; i < value.length; i += 1) {
+    hash = ((hash << 5) + hash + value.charCodeAt(i)) | 0
+  }
+  return hash >>> 0
+}
+
+/**
+ * Build a stable seed for one word occurrence in one play of a track.
+ * Same inputs always give the same seed (scrub-safe, no flicker on
+ * re-render); a different `playSalt`, track, line, or token varies the pick.
+ */
+export function emojiSeedFor(
+  trackId: string,
+  playSalt: number,
+  lineIndex: number,
+  tokenIndex: number,
+): number {
+  return hashString(`${trackId}|${playSalt}|${lineIndex}|${tokenIndex}`)
+}
+
+function emojiCandidates(cleaned: string): readonly string[] | undefined {
+  return WORD_EMOJI_CANDIDATES[cleaned] ?? DYNAMIC_EMOJI_MAP.get(cleaned)
+}
+
+/**
+ * Hero-weighted seeded pick: the first candidate (hero) gets double weight,
+ * alternates share the rest. Deterministic for a given seed — never use
+ * `Math.random()` here, or the emoji would change between re-renders.
+ */
+function pickEmojiCandidate(
+  candidates: readonly string[],
+  cleaned: string,
+  seed: number,
+): string {
+  if (candidates.length === 1) return candidates[0]
+  const mixedSeed = (seed ^ hashString(cleaned)) >>> 0
+  const weighted = pseudoRandom(mixedSeed) * (candidates.length + 1)
+  if (weighted < 2) return candidates[0]
+  const index = Math.min(candidates.length - 1, 1 + Math.floor(weighted - 2))
+  return candidates[index]
+}
+
 /**
  * Return an inline emoji accent for vivid lyric words, or null if none matches.
- * Strips surrounding punctuation before lookup.
+ * Strips surrounding punctuation before lookup. Without a `seed` the hero
+ * candidate is returned (stable per word); pass a seed from `emojiSeedFor`
+ * to vary the pick per occurrence while staying deterministic per seed.
  */
-export function wordEmoji(rawWord: string): string | null {
+export function wordEmoji(rawWord: string, seed?: number): string | null {
   const cleaned = rawWord.toLowerCase().replace(/[^a-z0-9]/g, '')
   if (!cleaned) return null
-  return WORD_EMOJI_MAP[cleaned] ?? DYNAMIC_EMOJI_MAP.get(cleaned) ?? null
+  const candidates = emojiCandidates(cleaned)
+  if (!candidates || candidates.length === 0) return null
+  if (seed === undefined || !Number.isFinite(seed)) return candidates[0]
+  return pickEmojiCandidate(candidates, cleaned, seed)
 }
 
 /**
@@ -174,7 +241,7 @@ export function isEditorialWord(rawWord: string): boolean {
   const cleaned = rawWord.toLowerCase().replace(/[^a-z0-9]/g, '')
   if (!cleaned) return false
   if (/^\d+$/.test(cleaned)) return true
-  return Boolean(WORD_EMOJI_MAP[cleaned] ?? DYNAMIC_EMOJI_MAP.get(cleaned))
+  return Boolean(emojiCandidates(cleaned))
 }
 
 const LOCATION_MATCHERS: { pattern: RegExp; label: string }[] = [

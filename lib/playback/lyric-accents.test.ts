@@ -3,6 +3,7 @@ import {
   buildEmojiIndex,
   constellationPosition,
   detectLocationPlace,
+  emojiSeedFor,
   isEditorialWord,
   wordEmoji,
 } from './lyric-accents'
@@ -43,6 +44,7 @@ describe('lyric-accents', () => {
       { id: 'rocket', emoji: '🚀', keywords: ['space', 'launch'], category: 'travel' },
       { id: 'us', emoji: '🇺🇸', keywords: ['flag', 'america'], category: 'flags' },
       { id: 'smile', emoji: '😄', keywords: ['happy', 'like', 'going'], category: 'people' },
+      { id: 'grinning', emoji: '😁', keywords: ['happy'], category: 'people' },
     ])
     expect(wordEmoji('rocket')).toBe('🚀')
     expect(wordEmoji('space')).toBe('🚀')
@@ -50,5 +52,43 @@ describe('lyric-accents', () => {
     expect(wordEmoji('america')).toBeNull()
     expect(wordEmoji('like')).toBeNull()
     expect(wordEmoji('going')).toBeNull()
+    // Dynamic alternates: seeded picks for `happy` stay within the two
+    // indexed smileys, vary across seeds, and are stable per seed. A word
+    // with a single candidate (`rocket`) always returns it.
+    const happyPicks = new Set<string>()
+    for (let seed = 0; seed < 50; seed += 1) {
+      happyPicks.add(wordEmoji('happy', seed) as string)
+    }
+    expect([...happyPicks].every((pick) => pick === '😄' || pick === '😁')).toBe(true)
+    expect(happyPicks.size).toBeGreaterThan(1)
+    expect(wordEmoji('happy', 42)).toBe(wordEmoji('happy', 42))
+    expect(wordEmoji('rocket', 42)).toBe('🚀')
+  })
+
+  it('returns the hero emoji without a seed and varies deterministically with one', () => {
+    expect(wordEmoji('heart')).toBe('❤️')
+    expect(wordEmoji('car')).toBe('🚗')
+
+    const candidates = ['❤️', '💓', '💖', '💘']
+    const counts = new Map<string, number>()
+    for (let seed = 0; seed < 200; seed += 1) {
+      const pick = wordEmoji('heart', seed) as string
+      expect(candidates).toContain(pick)
+      counts.set(pick, (counts.get(pick) ?? 0) + 1)
+    }
+    // Variation actually happens across seeds, and the hero (double weight)
+    // is the most frequent pick.
+    expect(counts.size).toBeGreaterThan(1)
+    expect(counts.get('❤️') ?? 0).toBeGreaterThan(counts.get('💘') ?? 0)
+    expect(wordEmoji('heart', 42)).toBe(wordEmoji('heart', 42))
+  })
+
+  it('builds stable per-occurrence seeds from track, salt, line, and token', () => {
+    const seed = emojiSeedFor('track-1', 7, 3, 5)
+    expect(seed).toBe(emojiSeedFor('track-1', 7, 3, 5))
+    expect(emojiSeedFor('track-1', 7, 3, 6)).not.toBe(seed)
+    expect(emojiSeedFor('track-1', 7, 4, 5)).not.toBe(seed)
+    expect(emojiSeedFor('track-1', 8, 3, 5)).not.toBe(seed)
+    expect(emojiSeedFor('track-2', 7, 3, 5)).not.toBe(seed)
   })
 })
