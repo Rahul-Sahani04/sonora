@@ -202,7 +202,7 @@ export const StageControls = memo(function StageControls({
               />
             </label>
 
-            <label className="controls-slider-label">
+            <div className="controls-slider-label">
               <span className="controls-row-label">
                 <span>Lyric Sync</span>
                 <span className="controls-value">
@@ -211,13 +211,52 @@ export const StageControls = memo(function StageControls({
               </span>
               <input
                 type="range"
+                aria-label="Lyric sync offset in milliseconds"
                 min={-2500}
                 max={2500}
                 step={50}
                 value={settings.syncOffsetMs}
                 onChange={(e) => patch('syncOffsetMs', Number(e.target.value))}
               />
-            </label>
+              <span className="controls-sync-scale" aria-hidden="true">
+                <span>← later</span>
+                <span>
+                  {settings.syncOffsetMs === 0
+                    ? 'on the beat'
+                    : settings.syncOffsetMs < 0
+                      ? `${-settings.syncOffsetMs} ms later`
+                      : `${settings.syncOffsetMs} ms earlier`}
+                </span>
+                <span>earlier →</span>
+              </span>
+              <span className="controls-nudge-row" role="group" aria-label="Nudge lyric sync">
+                {[-250, -50, 50, 250].map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    className="controls-nudge-btn"
+                    aria-label={`Lyrics ${delta > 0 ? 'earlier' : 'later'} by ${Math.abs(delta)} milliseconds`}
+                    onClick={() =>
+                      patch(
+                        'syncOffsetMs',
+                        Math.min(2500, Math.max(-2500, settings.syncOffsetMs + delta)),
+                      )
+                    }
+                  >
+                    {delta > 0 ? `+${delta}` : delta}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="controls-nudge-btn"
+                  aria-label="Reset lyric sync to the default offset"
+                  onClick={() => patch('syncOffsetMs', DEFAULT_STAGE_SETTINGS.syncOffsetMs)}
+                >
+                  Reset
+                </button>
+              </span>
+              <span className="controls-hint">Tip: Alt + [ / ] nudges by 50 ms while a song plays.</span>
+            </div>
           </div>
 
           <div className="controls-section controls-toggles">
@@ -239,9 +278,37 @@ export const StageControls = memo(function StageControls({
               className={`controls-toggle ${settings.showAccents ? 'is-on' : ''}`}
               onClick={() => patch('showAccents', !settings.showAccents)}
             >
-              <span>Emojis &amp; Map Cards</span>
+              <span>Type Accents &amp; Map Cards</span>
               <i className="toggle-pill" aria-hidden="true"><b /></i>
             </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.kineticFill}
+              className={`controls-toggle ${settings.kineticFill ? 'is-on' : ''}`}
+              onClick={() => patch('kineticFill', !settings.kineticFill)}
+            >
+              <span>Kinetic Word Fill</span>
+              <i className="toggle-pill" aria-hidden="true"><b /></i>
+            </button>
+          </div>
+
+          <div className="controls-section controls-toggles">
+            <span className="controls-section-title">Developer</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.showPlayerBar}
+              className={`controls-toggle ${settings.showPlayerBar ? 'is-on' : ''}`}
+              onClick={() => patch('showPlayerBar', !settings.showPlayerBar)}
+            >
+              <span>Show Player Bar</span>
+              <i className="toggle-pill" aria-hidden="true"><b /></i>
+            </button>
+            <span className="controls-hint">
+              The bottom bar is song details, timings, and the progress rail.
+            </span>
           </div>
         </div>
       ) : null}

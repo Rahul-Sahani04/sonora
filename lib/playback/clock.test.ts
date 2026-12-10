@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { activeLineIndex, activeWordIndex, PlaybackClock } from './clock'
+import {
+  activeLineIndex,
+  activeWordIndex,
+  lineProgressAt,
+  PlaybackClock,
+  progressBetween,
+} from './clock'
 import type { PlaybackSnapshot } from './types'
 
 function snapshot(overrides: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot {
@@ -85,6 +91,44 @@ describe('PlaybackClock', () => {
     expect(clock.songTimeMs()).toBe(200)
   })
 
+  it('slews small drift instead of jumping on every poll snapshot', () => {
+    let now = 1000
+    const clock = new PlaybackClock({ now: () => now })
+    clock.ingest(snapshot())
+
+    // Poll is 750 ms later; Spotify reports 11350 where pure interpolation
+    // predicts 11000 (350 ms of AppleScript/position jitter). A hard
+    // re-anchor would teleport every lyric cue 350 ms forward.
+    now = 2000
+    const result = clock.ingest(snapshot({ positionMs: 11_350, capturedAtMs: 2000 }))
+    expect(result.snapped).toBe(false)
+    expect(clock.songTimeMs()).toBe(10_000 + 1000) // still on predicted trajectory
+
+    // Mid-slew: halfway (smoothstep) between the trajectories.
+    now = 2000 + 385 // slew duration = 350 * 2.2 = 770 ms
+    expect(clock.songTimeMs()).toBeCloseTo(11_350 + 385 - 175, 0)
+
+    // Converged: exactly on the new snapshot's trajectory.
+    now = 2000 + 770
+    expect(clock.songTimeMs()).toBe(11_350 + 770)
+  })
+
+  it('slews below the seek threshold and snaps above it', () => {
+    let now = 1000
+    const clock = new PlaybackClock({ now: () => now })
+    clock.ingest(snapshot())
+    now = 1500
+    // 1900 ms of drift: under the 2000 ms seek threshold, so it slews.
+    const slewed = clock.ingest(snapshot({ positionMs: 12_400, capturedAtMs: 1500 }))
+    expect(slewed.snapped).toBe(false)
+    expect(clock.songTimeMs()).toBe(10_500)
+    // 2100 ms: over threshold → snap.
+    const snapped = clock.ingest(snapshot({ positionMs: 40_000, capturedAtMs: 1500 }))
+    expect(snapped.snapped).toBe(true)
+    expect(snapped.reason).toBe('seek')
+    expect(clock.songTimeMs()).toBe(40_000)
+  })
+
   it('applies the user offset without losing interpolation', () => {
     let now = 1000
     const clock = new PlaybackClock({ now: () => now })
@@ -132,5 +176,36 @@ describe('active cue helpers', () => {
     expect(activeWordIndex(words, 999)).toBe(-1)
     expect(activeWordIndex(words, 1200)).toBe(0)
     expect(activeWordIndex(words, 1600)).toBe(1)
+  })
+
+  it('matches a linear scan on a long sorted timeline', () => {
+    const lines = Array.from({ length: 500 }, (_, i) => ({ timeMs: i * 1234 }))
+    for (const timeMs of [-1, 0, 1233, 1234, 999_999, 250_000]) {
+      let expected = -1
+      lines.forEach((line, i) => {
+        if (line.timeMs <= timeMs) expected = i
+      })
+      expect(activeLineIndex(lines, timeMs)).toBe(expected)
+    }
+  })
+})
+
+describe('cue progress helpers', () => {
+  it('clamps progress to the cue window', () => {
+    expect(progressBetween(1000, 2000, 500)).toBe(0)
+    expect(progressBetween(1000, 2000, 1500)).toBeCloseTo(0.5)
+    expect(progressBetween(1000, 2000, 2500)).toBe(1)
+    expect(progressBetween(1000, 1000, 1000)).toBe(1)
+    expect(progressBetween(1000, 1000, 999)).toBe(0)
+  })
+
+  it('reports progress through the active line toward the next line', () => {
+    const lines = [{ timeMs: 0 }, { timeMs: 1000 }, { timeMs: 5000 }]
+    expect(lineProgressAt(lines, -1, 500, 9000)).toBe(0)
+    expect(lineProgressAt(lines, 0, 500, 9000)).toBeCloseTo(0.5)
+    expect(lineProgressAt(lines, 1, 3000, 9000)).toBeCloseTo(0.5)
+    // Last line runs to the track duration.
+    expect(lineProgressAt(lines, 2, 7000, 9000)).toBeCloseTo(0.5)
+    expect(lineProgressAt(lines, 9, 7000, 9000)).toBe(0)
   })
 })

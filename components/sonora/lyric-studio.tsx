@@ -1,19 +1,22 @@
 'use client'
 
 import { AudioLines } from 'lucide-react'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, RefObject } from 'react'
 
-import { activeLineIndex, activeWordIndex } from '@/lib/playback/clock'
+import {
+  activeLineIndex,
+  activeWordIndex,
+  lineProgressAt,
+  progressBetween,
+} from '@/lib/playback/clock'
 import type { PlaybackClock } from '@/lib/playback/clock'
 import {
   constellationPosition,
   constellationScale,
   detectLocationPlace,
-  emojiSeedFor,
   isEditorialWord,
   loadEmojiIndex,
-  wordEmoji,
 } from '@/lib/playback/lyric-accents'
 import {
   DEFAULT_STAGE_SETTINGS,
@@ -21,7 +24,14 @@ import {
   saveStageSettings,
   type StageSettings,
 } from '@/lib/playback/stage-settings'
-import { buildWordCues, lengthTier, tierClass, type WordCueView } from '@/lib/playback/word-cues'
+import {
+  buildWordCues,
+  kineticTokenRotation,
+  lengthTier,
+  lyricContextFragment,
+  tierClass,
+  type WordCueView,
+} from '@/lib/playback/word-cues'
 import type { LyricLine } from '@/lib/playback/types'
 import { usePlayback } from '@/lib/playback/use-playback'
 import { StageCanvas, type StageAccent } from './stage-canvas'
@@ -60,12 +70,14 @@ export function LyricStudio() {
   const [theme, setTheme] = useState<Theme>('constellation')
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
   const [controlsOpen, setControlsOpen] = useState(false)
-  const [, setEmojiReady] = useState(false)
+  const [, setAccentsReady] = useState(false)
 
   useEffect(() => {
     setSettings(loadStageSettings())
+    // The vivid-word index drives Kinetic's typographic accents (keyword
+    // scale/italic), not rendered emojis.
     void loadEmojiIndex().then((loaded) => {
-      if (loaded) setEmojiReady(true)
+      if (loaded) setAccentsReady(true)
     })
   }, [])
 
@@ -73,16 +85,38 @@ export function LyricStudio() {
     clock.setGlobalOffsetMs(settings.syncOffsetMs)
   }, [clock, settings.syncOffsetMs])
 
+  // Alt+[ / Alt+] nudges lyric timing by 50 ms without opening Customize.
+  // Positive offset advances the clock, so lyrics appear earlier: ] = earlier.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.metaKey || event.ctrlKey) return
+      // e.code, not e.key: macOS reports Alt+[ as "å", not "[".
+      const isEarlier = event.key === ']' || event.code === 'BracketRight'
+      const isLater = event.key === '[' || event.code === 'BracketLeft'
+      if (!isEarlier && !isLater) return
+      const target = event.target as HTMLElement | null
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+      event.preventDefault()
+      const delta = isEarlier ? 50 : -50
+      setSettings((previous) => {
+        const next: StageSettings = {
+          ...previous,
+          syncOffsetMs: Math.min(2500, Math.max(-2500, previous.syncOffsetMs + delta)),
+        }
+        saveStageSettings(next)
+        return next
+      })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const updateSettings = (next: StageSettings) => {
     setSettings(next)
     saveStageSettings(next)
   }
 
   const durationMs = snapshot?.durationMs ?? 0
-  const trackId = snapshot?.trackId ?? ''
-  // Generated once per track so emoji variation is stable while scrubbing
-  // or re-rendering this play, but differs on the next track load.
-  const emojiPlaySalt = useMemo(() => Math.floor(Math.random() * 1_000_000), [trackId])
   const state = lyrics.state
 
   // Unsynced plain lyrics have no timestamps; space them across the song so
@@ -94,33 +128,66 @@ export function LyricStudio() {
   }, [state, durationMs, lyrics.lines])
 
   const activeIndex = useMemo(() => activeLineIndex(lines, songTimeMs), [lines, songTimeMs])
-  const activeLine = activeIndex >= 0 ? lines[activeIndex] : undefined
 
   // Constellation runs on its own word queue; Messages & Kinetic also use it
   // when exact word-level sync isn't provided by the lyric source.
   const wordCues = useMemo(() => buildWordCues(lines, durationMs), [lines, durationMs])
-  const activeCueIndex = useMemo(() => {
-    let index = -1
-    for (let i = 0; i < wordCues.length; i += 1) {
-      if (wordCues[i].timeMs <= songTimeMs) index = i
-      else break
+  const activeCueIndex = useMemo(
+    () => activeLineIndex(wordCues, songTimeMs),
+    [wordCues, songTimeMs],
+  )
+
+  // Word timings aligned to the active line's rendered tokens: exact
+  // Lyricsfile words when present, otherwise the weighted synthesized cues.
+  // Every theme consumes these, so all three stay in vocal agreement.
+  const activeLineTimings = useMemo(() => {
+    if (activeIndex < 0) return undefined
+    const line = lines[activeIndex]
+    const nextTimeMs = lines[activeIndex + 1]?.timeMs ?? (durationMs || line.timeMs + 3000)
+    if (line.words?.length) {
+      const words = line.words
+      return words.map((word, i) => ({
+        startMs: word.startMs,
+        endMs: word.endMs ?? words[i + 1]?.startMs ?? nextTimeMs,
+      }))
     }
-    return index
-  }, [wordCues, songTimeMs])
+    const cues = wordCues.filter((cue) => cue.lineIndex === activeIndex)
+    return cues.length > 0
+      ? cues.map((cue) => ({ startMs: cue.timeMs, endMs: cue.endMs }))
+      : undefined
+  }, [activeIndex, lines, wordCues, durationMs])
 
   const activeWord = useMemo(() => {
-    if (activeLine?.words?.length) {
-      return activeWordIndex(activeLine.words, songTimeMs)
-    }
-    if (activeIndex < 0 || activeCueIndex < 0) return -1
-    let wordIdx = -1
-    for (let i = 0; i <= activeCueIndex; i += 1) {
-      if (wordCues[i]?.lineIndex === activeIndex) {
-        wordIdx += 1
-      }
-    }
-    return wordIdx
-  }, [activeLine, activeIndex, activeCueIndex, wordCues, songTimeMs])
+    if (!activeLineTimings) return -1
+    return activeWordIndex(activeLineTimings, songTimeMs)
+  }, [activeLineTimings, songTimeMs])
+
+  // Continuous progress (not just indices) so highlights can sweep and the
+  // next line can anticipate instead of popping in on its timestamp.
+  const activeWordProgress = useMemo(() => {
+    const timing = activeWord >= 0 ? activeLineTimings?.[activeWord] : undefined
+    return timing ? progressBetween(timing.startMs, timing.endMs, songTimeMs) : 0
+  }, [activeLineTimings, activeWord, songTimeMs])
+
+  const lineProgress = lineProgressAt(lines, activeIndex, songTimeMs, durationMs)
+  const nextLineTimeMs =
+    activeIndex >= 0
+      ? (lines[activeIndex + 1]?.timeMs ?? (durationMs || lines[activeIndex].timeMs + 3000))
+      : 0
+  const activeLineEndMs =
+    activeLineTimings && activeLineTimings.length > 0
+      ? activeLineTimings[activeLineTimings.length - 1].endMs
+      : undefined
+  // Interlude: the sung words are done but the next line is still >1 s away.
+  // Themes render a quiet "…" instead of freezing the finished line.
+  const isInterlude = Boolean(
+    snapshot?.isPlaying &&
+      activeIndex >= 0 &&
+      lines[activeIndex + 1] &&
+      activeLineEndMs !== undefined &&
+      songTimeMs >= activeLineEndMs &&
+      nextLineTimeMs - songTimeMs > 1000,
+  )
 
   // Messages theme only shows the current line at the bottom and previous lines
   // above it (no upcoming lyrics), like a real chat thread.
@@ -210,7 +277,12 @@ export function LyricStudio() {
           {hasSong && hasLyrics ? (
             <>
               {theme === 'constellation' && (
-                <Constellation cues={wordCues} activeCueIndex={activeCueIndex} />
+                <Constellation
+                  cues={wordCues}
+                  activeCueIndex={activeCueIndex}
+                  cueProgress={activeWordProgress}
+                  isInterlude={isInterlude}
+                />
               )}
               {theme === 'thread' && (
                 <MessageThread
@@ -218,11 +290,8 @@ export function LyricStudio() {
                   activeIndex={activeIndex}
                   offset={stage.offset}
                   songTimeMs={songTimeMs}
-                  nextLineTimeMs={
-                    activeIndex >= 0
-                      ? (lines[activeIndex + 1]?.timeMs ?? (durationMs || lines[activeIndex].timeMs + 3000))
-                      : 0
-                  }
+                  nextLineTimeMs={nextLineTimeMs}
+                  activeLineTimings={activeLineTimings}
                   isPlaying={isPlaying}
                   showAccents={settings.showAccents}
                 />
@@ -232,11 +301,14 @@ export function LyricStudio() {
                   lyrics={lines}
                   activeIndex={activeIndex}
                   activeWord={activeWord}
+                  songTimeMs={songTimeMs}
+                  lineProgress={lineProgress}
+                  isInterlude={isInterlude}
+                  activeLineTimings={activeLineTimings}
                   isPlaying={isPlaying}
                   showAccents={settings.showAccents}
+                  kineticFill={settings.kineticFill}
                   providerLabel={lyrics.provider ?? 'LRCLIB'}
-                  trackId={trackId}
-                  emojiPlaySalt={emojiPlaySalt}
                 />
               )}
             </>
@@ -297,6 +369,9 @@ export function LyricStudio() {
         </div>
       </section>
 
+      {/* Bottom song-details/time bar: hidden by default for a full-stage
+          lyric view; re-enable from Customize > Developer. */}
+      {settings.showPlayerBar ? (
       <section className="player" aria-label="Spotify playback status">
         <div className="track-info">
           <div className="album-art-wrap">
@@ -326,11 +401,15 @@ export function LyricStudio() {
         </div>
 
         <div className="player-tools">
-          <span className="quality-tag">
+          <span
+            className="quality-tag"
+            title={`Lyric timing offset ${settings.syncOffsetMs > 0 ? '+' : ''}${settings.syncOffsetMs} ms (Alt+[ / Alt+] to nudge)`}
+          >
             {state === 'synced' ? (lyrics.hasWordSync ? 'WORD SYNC' : 'LRC SYNC') : state.toUpperCase()}
           </span>
         </div>
       </section>
+      ) : null}
 
       <footer className="footer">
         <span>MADE FOR THE MOMENT BETWEEN NOTES</span>
@@ -428,9 +507,11 @@ const StageMessage = memo(function StageMessage({ title, detail }: { title: stri
   )
 })
 
-const Constellation = memo(function Constellation({ cues, activeCueIndex }: {
+const Constellation = memo(function Constellation({ cues, activeCueIndex, cueProgress = 0, isInterlude = false }: {
   cues: WordCueView[]
   activeCueIndex: number
+  cueProgress?: number
+  isInterlude?: boolean
 }) {
   // Show a rich 8-word constellation web + gentle camera drift toward the active star.
   const windowStart = activeCueIndex < 0 ? 0 : Math.max(0, activeCueIndex - 7)
@@ -480,12 +561,15 @@ const Constellation = memo(function Constellation({ cues, activeCueIndex }: {
               data-active-word={active ? 'true' : undefined}
               className={`star-word ${tierClass(cue.text)} star-dist-${Math.min(distance, 7)} ${
                 x > 72 ? 'star-edge-right' : x < 24 ? 'star-edge-left' : ''
-              } ${active ? 'star-active' : distance > 0 ? 'star-past' : 'star-future'}`}
+              } ${active ? 'star-active' : distance > 0 ? 'star-past' : 'star-future'} ${
+                active && isInterlude ? 'star-interlude' : ''
+              }`}
               style={{
                 left: `${x}%`,
                 top: `${y}%`,
                 '--star-phase': `${(index % 6) * -0.7}s`,
                 '--star-scale': constellationScale(index),
+                ...(active ? { '--cue-progress': cueProgress } : {}),
               } as CSSProperties}
             >
               <span className="star-point" aria-hidden="true">
@@ -506,7 +590,12 @@ const Constellation = memo(function Constellation({ cues, activeCueIndex }: {
   )
 })
 
-function typedLineText(lyric: LyricLine, songTimeMs: number, nextLineTimeMs: number): { text: string; done: boolean } {
+function typedLineText(
+  lyric: LyricLine,
+  songTimeMs: number,
+  nextLineTimeMs: number,
+  timings?: { startMs: number; endMs: number }[],
+): { text: string; done: boolean } {
   const words = lyric.words?.length ? lyric.words : null
   if (words) {
     const hasEmbeddedSpaces = words.some((w) => /\s/.test(w.text))
@@ -542,6 +631,27 @@ function typedLineText(lyric: LyricLine, songTimeMs: number, nextLineTimeMs: num
     return { text: out, done: allDone }
   }
 
+  // Line-level sync: type in time with the (weighted) synthesized word
+  // cues instead of a fixed characters-per-second guess, so the bubble
+  // keeps pace with the vocal even on fast/slow lines.
+  if (timings?.length) {
+    const tokens = lyric.text.split(/\s+/).filter(Boolean)
+    const wordIndex = activeWordIndex(timings, songTimeMs)
+    if (wordIndex >= 0 && wordIndex < tokens.length) {
+      const timing = timings[wordIndex]
+      const progress = progressBetween(timing.startMs, timing.endMs, songTimeMs)
+      const current = Array.from(tokens[wordIndex])
+      const partial = current
+        .slice(0, Math.max(1, Math.ceil(progress * current.length)))
+        .join('')
+      const prefix = tokens.slice(0, wordIndex).join(' ')
+      return {
+        text: (prefix ? `${prefix} ` : '') + partial,
+        done: wordIndex === tokens.length - 1 && progress >= 1,
+      }
+    }
+  }
+
   const chars = Array.from(lyric.text)
   if (chars.length === 0) return { text: '', done: true }
   const spanMs = Math.max(400, nextLineTimeMs - lyric.timeMs)
@@ -560,6 +670,7 @@ const MessageThread = memo(function MessageThread({
   offset,
   songTimeMs,
   nextLineTimeMs,
+  activeLineTimings,
   isPlaying,
   showAccents,
 }: {
@@ -568,6 +679,7 @@ const MessageThread = memo(function MessageThread({
   offset: number
   songTimeMs: number
   nextLineTimeMs: number
+  activeLineTimings?: { startMs: number; endMs: number }[]
   isPlaying: boolean
   showAccents: boolean
 }) {
@@ -582,7 +694,9 @@ const MessageThread = memo(function MessageThread({
           const current = index === activeIndex
           const past = index < activeIndex
           const outgoing = index % 2 === 1
-          const typed = current ? typedLineText(lyric, songTimeMs, nextLineTimeMs) : null
+          const typed = current
+            ? typedLineText(lyric, songTimeMs, nextLineTimeMs, activeLineTimings)
+            : null
           const placeLabel = showAccents && (current || past) ? detectLocationPlace(lyric.text) : null
 
           return (
@@ -673,24 +787,76 @@ function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>) {
   })
 }
 
-const KineticLyrics = memo(function KineticLyrics({ lyrics, activeIndex, activeWord, isPlaying, showAccents, providerLabel, trackId, emojiPlaySalt }: {
+const KineticLyrics = memo(function KineticLyrics({
+  lyrics,
+  activeIndex,
+  activeWord,
+  songTimeMs,
+  lineProgress,
+  isInterlude,
+  activeLineTimings,
+  isPlaying,
+  showAccents,
+  kineticFill,
+  providerLabel,
+}: {
   lyrics: LyricLine[]
   activeIndex: number
   activeWord: number
+  songTimeMs: number
+  lineProgress: number
+  isInterlude: boolean
+  activeLineTimings?: { startMs: number; endMs: number }[]
   isPlaying: boolean
   showAccents: boolean
+  kineticFill: boolean
   providerLabel: string
-  trackId: string
-  emojiPlaySalt: number
 }) {
-  // Focused 3-line editorial composition: previous context, active center-stage, next cue.
+  // Kinetic poster composition: the sung line is the huge focal phrase;
+  // neighbouring lines appear only as small fragments around it (previous
+  // flipped, next leaning in) instead of three competing full lines. Words
+  // pop in one by one on their vocal cue (upcoming words hold their place
+  // invisibly) and settle at a slight tilt. No inline emojis — emphasis is
+  // typographic (keyword scale, editorial italic/underline, fill sweep).
   const centerIdx = activeIndex >= 0 ? activeIndex : 0
   const windowStart = Math.max(0, centerIdx - 1)
   const windowEnd = Math.min(lyrics.length, centerIdx + 2)
   const display = lyrics.slice(windowStart, windowEnd)
 
+  // Lock the current word's fill sweep when the word becomes active.
+  // The CSS animation then runs the full word duration on the compositor
+  // clock (no 50 ms React-stepping), with a negative delay so a seek into
+  // the middle of a word lands at the right place. Keyed by word identity
+  // so re-renders during the word never restart or shift the sweep.
+  const currentTiming =
+    activeIndex >= 0 && activeWord >= 0 ? activeLineTimings?.[activeWord] : undefined
+  const currentWordKey = currentTiming
+    ? `${activeIndex}:${activeWord}:${currentTiming.startMs}`
+    : ''
+  const wordFill = useMemo(() => {
+    if (!currentTiming) return null
+    const durationMs = Math.max(1, currentTiming.endMs - currentTiming.startMs)
+    const elapsedMs = Math.min(durationMs, Math.max(0, songTimeMs - currentTiming.startMs))
+    return { durationMs, delayMs: -elapsedMs }
+    // Deliberately locked per word; songTimeMs is read only at activation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentWordKey])
+
+  // Reserve a slot for the interlude dots only when the gap to the next
+  // sung line is long, so the dots fade in without shifting the stack.
+  const activeDisplayIndex = activeIndex - windowStart
+  const gapAfterActiveMs =
+    activeDisplayIndex >= 0 && display[activeDisplayIndex + 1]
+      ? display[activeDisplayIndex + 1].timeMs - display[activeDisplayIndex].timeMs
+      : 0
+  const showInterludeSlot = gapAfterActiveMs > 2800
+
+  // The next line starts leaning in during the last third of the current
+  // one instead of popping at its timestamp; the previous line recedes.
+  const anticipation = Math.min(1, Math.max(0, (lineProgress - 0.65) / 0.35))
+
   return (
-    <div className="kinetic-view" aria-live="off">
+    <div className="kinetic-view" aria-live="off" data-paused={!isPlaying ? 'true' : 'false'}>
       <div className="kinetic-meta"><span>LIVE LYRIC FEED</span><span>SPOTIFY <i>·</i> {providerLabel.toUpperCase()}</span></div>
       <div className="kinetic-stack">
         {display.map((lyric, localIndex) => {
@@ -706,45 +872,119 @@ const KineticLyrics = memo(function KineticLyrics({ lyrics, activeIndex, activeW
             ? wordCues.map((word) => word.text)
             : lyric.text.split(/\s+/).filter(Boolean)
 
-          return (
-            <div
-              key={`${index}-${lyric.text}`}
-              data-active-lyric={active}
-              className={`kinetic-line ${tierClass(lyric.text)} ${active ? 'kinetic-active' : ''} ${future ? 'kinetic-future' : ''}`}
-            >
-              <span className={`kinetic-word ${isSyllableStream ? 'kinetic-word-syllables' : ''}`}>
-                {tokens.map((token, tokenIndex) => {
-                  const isCurrentWord = active && activeWord === tokenIndex
-                  const isSung = active && (activeWord < 0 || tokenIndex <= activeWord)
-                  const isUpcoming = active && activeWord >= 0 && tokenIndex > activeWord
-                  const trimmed = token.trim()
-                  const emoji = showAccents && active && trimmed
-                    ? wordEmoji(trimmed, emojiSeedFor(trackId, emojiPlaySalt, index, tokenIndex))
-                    : null
-                  const editorial = active && trimmed ? isEditorialWord(trimmed) : false
+          // Poster composition: only the sung line is shown whole. Neighbours
+          // are small fragments — the previous line flipped (supporting type),
+          // the next line upright and leaning in via `anticipation`.
+          const contextText = lyricContextFragment(lyric.text, future ? 'next' : 'prev')
+          const keywordTokenIndex =
+            active && showAccents
+              ? tokens.findIndex((token) => isEditorialWord(token))
+              : -1
 
-                  return (
-                    <span
-                      key={`${token}-${tokenIndex}`}
-                      style={{ '--token-index': tokenIndex } as CSSProperties}
-                      className={`kinetic-token ${isCurrentWord ? 'token-highlight' : ''} ${
-                        isSung ? 'token-sung' : ''
-                      } ${isUpcoming ? 'token-upcoming' : ''} ${editorial ? 'token-editorial' : ''}`}
-                      data-active-word={isCurrentWord ? 'true' : undefined}
-                    >
-                      {hasEmbeddedSpaces ? token.replace(/ +$/, '\u00A0') : token}
-                      {emoji && isSung ? (
-                        <span className="kinetic-emoji" aria-hidden="true">{emoji}</span>
-                      ) : null}
-                      {!hasEmbeddedSpaces && tokenIndex < tokens.length - 1 ? ' ' : ''}
-                    </span>
-                  )
-                })}
-              </span>
+          const lineStyle: CSSProperties | undefined =
+            future && index === activeIndex + 1
+              ? {
+                  opacity: 0.5 + anticipation * 0.35,
+                  filter: `blur(${((1 - anticipation) * 0.8).toFixed(2)}px)`,
+                }
+              : !active && !future && index === activeIndex - 1
+                ? { opacity: 0.55 - lineProgress * 0.2 }
+                : undefined
+
+          return (
+            <Fragment key={`${index}-${lyric.text}`}>
+            <div
+              data-active-lyric={active}
+              style={lineStyle}
+              className={`kinetic-line ${active ? tierClass(lyric.text) : 'kinetic-context'} ${
+                active ? 'kinetic-active' : future ? 'kinetic-context-next' : 'kinetic-context-prev'
+              } ${future ? 'kinetic-future' : ''}`}
+            >
+              {active ? (
+                <span className={`kinetic-word ${isSyllableStream ? 'kinetic-word-syllables' : ''}`}>
+                  {tokens.map((token, tokenIndex) => {
+                    const isCurrentWord = active && activeWord === tokenIndex
+                    const isSung = active && activeWord >= 0 && tokenIndex < activeWord
+                    const isUpcoming = active && tokenIndex > activeWord
+                    const trimmed = token.trim()
+                    const editorial = active && trimmed ? isEditorialWord(trimmed) : false
+                    const keyword = tokenIndex === keywordTokenIndex
+                    // Words pop in one by one on their cue and settle at a
+                    // small deterministic tilt (poster set-type feel). The
+                    // keyword stays upright so the eye lands on it.
+                    const rotation = keyword ? 0 : kineticTokenRotation(index, tokenIndex)
+
+                    const fillStyle: CSSProperties | undefined =
+                      kineticFill && isCurrentWord && wordFill
+                        ? ({
+                            '--word-dur': `${wordFill.durationMs}ms`,
+                            '--word-delay': `${wordFill.delayMs}ms`,
+                          } as CSSProperties)
+                        : undefined
+
+                    // State classes (pop-in, sung/upcoming visibility) are
+                    // always on; the gradient fill classes are opt-in via
+                    // Customize > Kinetic Word Fill. With fill off the
+                    // current word reads via the accent highlight instead.
+                    const stateClass = isCurrentWord
+                      ? 'word-current'
+                      : isSung
+                        ? 'word-sung'
+                        : isUpcoming
+                          ? 'word-upcoming'
+                          : ''
+                    const fillClass = !kineticFill
+                      ? ''
+                      : isCurrentWord
+                        ? 'fill-current'
+                        : isSung
+                          ? 'fill-sung'
+                          : isUpcoming
+                            ? 'fill-upcoming'
+                            : ''
+
+                    return (
+                      <span
+                        key={`${token}-${tokenIndex}`}
+                        style={
+                          {
+                            '--token-index': tokenIndex,
+                            '--token-rot': `${rotation}deg`,
+                            transform: `rotate(${rotation}deg)`,
+                          } as CSSProperties
+                        }
+                        className={`kinetic-token ${isCurrentWord ? 'token-highlight' : ''} ${
+                          isSung ? 'token-sung' : ''
+                        } ${stateClass} ${fillClass} ${
+                          editorial ? 'token-editorial' : ''
+                        } ${keyword ? 'token-keyword' : ''}`}
+                        data-active-word={isCurrentWord ? 'true' : undefined}
+                      >
+                        <span className="kinetic-word-text" style={fillStyle}>
+                          {hasEmbeddedSpaces ? token.replace(/ +$/, '\u00A0') : token}
+                        </span>
+                        {!hasEmbeddedSpaces && tokenIndex < tokens.length - 1 ? ' ' : ''}
+                      </span>
+                    )
+                  })}
+                </span>
+              ) : (
+                <span className="kinetic-context-text">{contextText}</span>
+              )}
             </div>
+            {active && showInterludeSlot ? (
+              <div
+                className={`kinetic-interlude ${isInterlude ? 'is-active' : ''}`}
+                aria-hidden="true"
+              >
+                <span /><span /><span />
+              </div>
+            ) : null}
+            </Fragment>
           )
         })}
       </div>
+      <div className="kinetic-side-label" aria-hidden="true">KINETIC TYPE</div>
       <div className="kinetic-bottom">
         <span>EVERY WORD FINDS ITS PLACE</span>
         <span className={`equalizer ${isPlaying ? '' : 'is-paused'}`} aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></span>

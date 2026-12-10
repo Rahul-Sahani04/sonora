@@ -7,11 +7,13 @@ export interface StageSettings {
   edgeGlow: number       // 0.0 – 1.5
   particles: number      // 0.0 – 1.5
   showGrid: boolean
-  showAccents: boolean   // inline emojis in Kinetic + Maps cards in Messages
+  showAccents: boolean   // typographic accents in Kinetic + Maps cards in Messages
   font: StageFont
   fontScale: number      // 0.85 – 1.25
   motionSpeed: number    // 0.6 – 1.6 (multiplier: >1 is faster)
   syncOffsetMs: number   // -2500 – 2500 (negative delays lyrics to match audio output)
+  kineticFill: boolean   // gradient karaoke fill sweeping the current Kinetic word
+  showPlayerBar: boolean // developer: bottom song-details/time/progress bar
 }
 
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
@@ -24,6 +26,8 @@ export const DEFAULT_STAGE_SETTINGS: StageSettings = {
   fontScale: 1.0,
   motionSpeed: 1.0,
   syncOffsetMs: -350,
+  kineticFill: false,
+  showPlayerBar: false,
 }
 
 const STORAGE_KEY = 'sonora.stageSettings.v1'

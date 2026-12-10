@@ -435,10 +435,13 @@ html, body { background: var(--background); overflow-x: clip; }
 .thread-cadence span:nth-child(2) { animation-delay: 0.2s; }
 .thread-cadence span:nth-child(3) { animation-delay: 0.4s; }
 
-/* 03 · Kinetic type: staggered word cascade & highlight sweep */
-@keyframes kinetic-token-enter {
-  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.95); }
-  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+/* 03 · Kinetic type: one-by-one word pop on its vocal cue & highlight sweep.
+   The final frame matches the token's resting inline `rotate(--token-rot)`,
+   so removing the animation when the word becomes "sung" never snaps. */
+@keyframes word-pop {
+  0%   { opacity: 0; transform: translate3d(0, 18px, 0) rotate(calc(var(--token-rot, 0deg) - 7deg)) scale(0.55); }
+  60%  { opacity: 1; transform: translate3d(0, -3px, 0) rotate(var(--token-rot, 0deg)) scale(1.08); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) rotate(var(--token-rot, 0deg)) scale(1); }
 }
 
 @keyframes highlight-sweep {
@@ -454,9 +457,9 @@ html, body { background: var(--background); overflow-x: clip; }
   animation: none;
 }
 
-.kinetic-line.kinetic-active .kinetic-token {
-  animation: kinetic-token-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--token-index, 0) * 26ms) both;
-}
+/* Word pop-in is triggered per word by `.word-current` (see the speed
+   wiring block below), not by a line-start stagger: the animation must
+   land on the sung cue, not on an arbitrary index-based delay. */
 
 .kinetic-token.token-highlight {
   transform: scale(1.04);
@@ -661,13 +664,7 @@ html, body { background: var(--background); overflow-x: clip; }
   font-size: 10px;
 }
 
-/* Kinetic editorial typography + inline emoji spring pop */
-@keyframes emoji-pop {
-  0%   { opacity: 0; transform: scale(0.3) rotate(-14deg) translateY(6px); }
-  65%  { opacity: 1; transform: scale(1.16) rotate(4deg) translateY(-1px); }
-  100% { opacity: 1; transform: scale(1) rotate(0deg) translateY(0); }
-}
-
+/* Kinetic editorial typography */
 .kinetic-stack {
   gap: 14px;
   align-items: center;
@@ -695,13 +692,11 @@ html, body { background: var(--background); overflow-x: clip; }
   justify-content: center;
 }
 
-.kinetic-line.kinetic-active .kinetic-token {
-  animation: kinetic-token-enter 0.44s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--token-index, 0) * 32ms) both;
-}
-
-.kinetic-token.token-upcoming {
-  opacity: 0.26;
-  transform: translate3d(0, 4px, 0) scale(0.97);
+/* Upcoming words hold their layout place invisibly; each pops in place
+   when its cue arrives instead of the whole line being shown dimmed. */
+.kinetic-token.word-upcoming {
+  opacity: 0;
+  filter: blur(6px);
 }
 
 .kinetic-token.token-sung {
@@ -720,19 +715,9 @@ html, body { background: var(--background); overflow-x: clip; }
   text-shadow: 0 0 28px color-mix(in srgb, var(--signal) 45%, transparent);
 }
 
-.kinetic-emoji {
-  display: inline-block;
-  margin-left: 0.16em;
-  font-style: normal;
-  font-size: 0.78em;
-  vertical-align: 0.05em;
-  animation: emoji-pop 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .constellation-camera,
   .bubble-word,
-  .kinetic-emoji,
   .accent-swatch,
   .star-glyph {
     animation: none !important;
@@ -801,13 +786,14 @@ html, body { background: var(--background); overflow-x: clip; }
   animation-duration: calc(0.34s / var(--motion-speed));
 }
 
-.kinetic-line.kinetic-active .kinetic-token {
-  animation-duration: calc(0.44s / var(--motion-speed));
-  animation-delay: calc(var(--token-index, 0) * (32ms / var(--motion-speed)));
-}
-
-.kinetic-emoji {
-  animation-duration: calc(0.46s / var(--motion-speed));
+/* The current word pops in on its cue (see `@keyframes word-pop`); the
+   animation starts when `.word-current` lands, so no index delay. This is
+   the word-state class, not the opt-in fill class: pop-in stays on even
+   when the gradient fill is toggled off in Customize. */
+.kinetic-token.word-current {
+  animation: word-pop calc(0.38s / var(--motion-speed, 1)) cubic-bezier(0.22, 1, 0.36, 1) both;
+  position: relative;
+  z-index: 1;
 }
 
 .controls-anchor {
@@ -1048,5 +1034,314 @@ html, body { background: var(--background); overflow-x: clip; }
   .equalizer i {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Immersive sync feel: continuous karaoke word fill, line anticipation,
+   interlude dots, and constellation cue-progress breathing.
+   The fill sweep is a CSS animation whose duration/delay are the word's
+   real sung window (locked by React at word activation), so it glides on
+   the compositor between the UI's 50 ms ticks instead of stepping and
+   popping at word boundaries. It freezes with playback via play-state.
+--------------------------------------------------------------------------- */
+.kinetic-stack .kinetic-line {
+  transition:
+    color 0.45s var(--ease-out),
+    opacity 0.45s var(--ease-out),
+    scale 0.45s var(--ease-out),
+    filter 0.45s var(--ease-out),
+    transform 0.45s var(--ease-out);
+}
+
+.kinetic-token {
+  --sung-ink: color-mix(in srgb, var(--signal) 38%, #f7f6f2);
+  --rest-ink: #9aa3ab8c;
+}
+
+.kinetic-token.fill-sung .kinetic-word-text,
+.kinetic-token.fill-current .kinetic-word-text,
+.kinetic-token.fill-upcoming .kinetic-word-text {
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  background-repeat: no-repeat;
+}
+
+.kinetic-token.fill-sung .kinetic-word-text {
+  background-image: linear-gradient(90deg, var(--sung-ink), var(--sung-ink));
+  background-size: 100% 100%;
+}
+
+.kinetic-token.fill-upcoming .kinetic-word-text {
+  background-image: linear-gradient(90deg, var(--rest-ink), var(--rest-ink));
+  background-size: 100% 100%;
+}
+
+.kinetic-token.fill-current .kinetic-word-text {
+  background-image:
+    linear-gradient(90deg, var(--sung-ink), var(--sung-ink)),
+    linear-gradient(90deg, var(--rest-ink), var(--rest-ink));
+  background-size: 0% 100%, 100% 100%;
+  animation: word-fill linear both;
+  animation-duration: var(--word-dur, 400ms);
+  animation-delay: var(--word-delay, 0ms);
+}
+
+@keyframes word-fill {
+  from { background-size: 0% 100%, 100% 100%; }
+  to { background-size: 100% 100%, 100% 100%; }
+}
+
+/* The gradient replaces the highlight box sweep for filled words. */
+.kinetic-token.fill-current::before {
+  display: none;
+}
+
+.kinetic-view[data-paused="true"] .kinetic-token.fill-current .kinetic-word-text,
+.kinetic-view[data-paused="true"] .kinetic-token.word-current {
+  animation-play-state: paused;
+}
+
+@keyframes interlude-pulse {
+  0%, 100% { transform: scale(0.7); opacity: 0.45; }
+  45% { transform: scale(1.25); opacity: 1; }
+}
+
+.kinetic-interlude {
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  opacity: 0;
+  transition: opacity 0.45s var(--ease-out);
+  pointer-events: none;
+}
+
+.kinetic-interlude.is-active {
+  opacity: 1;
+}
+
+.kinetic-interlude span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--signal);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--signal) 70%, transparent);
+  animation: interlude-pulse 1.3s ease-in-out infinite;
+}
+
+.kinetic-interlude span:nth-child(2) { animation-delay: 0.18s; }
+.kinetic-interlude span:nth-child(3) { animation-delay: 0.36s; }
+
+/* Constellation: the active star breathes with progress through its word,
+   and dims during instrumental gaps instead of freezing lit. */
+.star-active .star-glyph {
+  transform: scale(calc(1.08 + var(--cue-progress, 0) * 0.16));
+  transition: transform 0.08s linear;
+}
+
+.star-word.star-interlude {
+  opacity: 0.55;
+}
+
+.star-word.star-interlude .star-text {
+  color: #9aa5ae;
+}
+
+/* Lyric-sync controls: direction scale, fine nudges, and hints. */
+.controls-sync-scale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'Geist Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: #78858e;
+}
+
+.controls-sync-scale span:nth-child(2) {
+  color: var(--signal);
+}
+
+.controls-nudge-row {
+  display: flex;
+  gap: 4px;
+}
+
+.controls-nudge-btn {
+  flex: 1;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid #ffffff1a;
+  border-radius: 6px;
+  background: #ffffff08;
+  color: #c5ccd2;
+  font-family: 'Geist Mono', monospace;
+  font-size: 10px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
+.controls-nudge-btn:hover {
+  border-color: color-mix(in srgb, var(--signal) 55%, transparent);
+  background: color-mix(in srgb, var(--signal) 12%, transparent);
+  color: var(--foreground);
+}
+
+.controls-hint {
+  font-size: 10px;
+  line-height: 1.4;
+  color: #78858e;
+}
+
+.controls-section-title {
+  font-family: 'Geist Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #9ba4ad;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kinetic-token.fill-current .kinetic-word-text {
+    animation: none !important;
+    background-size: 100% 100%, 100% 100%;
+  }
+
+  .kinetic-interlude span {
+    animation: none !important;
+  }
+
+  .star-active .star-glyph {
+    transition: none !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Kinetic poster composition (after the reference kinetic-type poster):
+   the sung line is the huge focal phrase, anchored left; neighbours are
+   small fragments — previous flipped like supporting type, next upright
+   and leaning in. Emphasis is typographic only: the line's keyword is
+   scaled up, other vivid words get italic + a signal underline. Nothing
+   is inserted mid-line, so nothing spawns.
+--------------------------------------------------------------------------- */
+.kinetic-stack {
+  align-items: flex-start;
+  text-align: left;
+  gap: 18px;
+  width: 100%;
+}
+
+.kinetic-stack .kinetic-line {
+  text-align: left;
+  transform-origin: left center;
+}
+
+.kinetic-stack .kinetic-line.kinetic-active {
+  max-width: min(90%, 920px);
+}
+
+.kinetic-line.kinetic-active .kinetic-word {
+  justify-content: flex-start;
+}
+
+.kinetic-interlude {
+  justify-content: flex-start;
+  align-self: flex-start;
+}
+
+/* Small context fragments (previous = flipped texture, next = upright). */
+.kinetic-stack .kinetic-context {
+  scale: 1;
+  max-width: 100%;
+  font-size: clamp(11px, 1.35vw, 15px);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  filter: none;
+}
+
+.kinetic-context-prev {
+  color: #8b8f98;
+}
+
+.kinetic-context-next {
+  color: #a8adb5;
+}
+
+.kinetic-context-text {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.kinetic-context-prev .kinetic-context-text {
+  transform: rotate(180deg);
+  transform-origin: center;
+}
+
+/* Typographic accents on the focal line. The keyword is present from the
+   line's first frame (scaled, not spawned); editorial words carry an
+   underline that persists whether sung or upcoming. */
+.kinetic-token.token-keyword {
+  font-size: 1.18em;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.kinetic-token.token-editorial {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--signal) 75%, transparent);
+  text-decoration-thickness: 0.055em;
+  text-underline-offset: 0.14em;
+}
+
+/* Inverted vertical label at the focal line's right edge, echoing the
+   boxed rotated word in the reference poster. */
+.kinetic-side-label {
+  position: absolute;
+  z-index: 2;
+  right: 22px;
+  top: 50%;
+  transform: translateY(-50%) rotate(90deg);
+  transform-origin: center;
+  padding: 4px 10px;
+  background: var(--foreground);
+  color: #05060a;
+  font-family: 'Geist Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .kinetic-side-label {
+    display: none;
+  }
+
+  .kinetic-stack {
+    gap: 12px;
+  }
+
+  .kinetic-stack .kinetic-line.kinetic-active {
+    max-width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kinetic-context-prev .kinetic-context-text {
+    transform: none;
+  }
+
+  /* Words still reveal one by one on cue, just without the pop motion. */
+  .kinetic-token.word-current {
+    animation: none !important;
   }
 }

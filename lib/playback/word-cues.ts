@@ -13,21 +13,89 @@ export function lengthTier(text: string): LengthTier {
 
 export const tierClass = (text: string) => `lyric-tier-${lengthTier(text)}`
 
+/**
+ * Context fragment for the Kinetic poster's surrounding lines.
+ *
+ * Showing whole neighbouring lines competed with the sung line. Instead
+ * the previous line contributes only its last few words (rendered small
+ * and flipped, like supporting type in a kinetic poster) and the next
+ * line only its first few — enough to orient, never enough to steal focus.
+ */
+export function lyricContextFragment(text: string, kind: 'prev' | 'next'): string {
+  const words = text.trim().split(/\s+/).filter(Boolean)
+  if (words.length <= 3) return words.join(' ')
+  return kind === 'prev' ? words.slice(-3).join(' ') : words.slice(0, 3).join(' ')
+}
+
+/**
+ * Resting tilt (degrees) a popped-in Kinetic word settles at. Deterministic
+ * per word position so the poster layout is stable while scrubbing, and
+ * small (±1.8°) so the line reads as set type, not scattered letters.
+ */
+export function kineticTokenRotation(lineIndex: number, tokenIndex: number): number {
+  const step = (((lineIndex * 31 + tokenIndex * 17) % 5) + 5) % 5 - 2
+  return Math.round(step * 0.9 * 10) / 10
+}
+
 export interface WordCueView {
   key: string
   text: string
   timeMs: number
+  /** End of this word's sung window (start of the next word, or its breath). */
+  endMs: number
   lineIndex: number
+}
+
+/**
+ * How long a word takes to sing, relative to a plain 3-letter word.
+ *
+ * Evenly splitting a line across its words was the single biggest reason
+ * synthesized (LRCLIB line-level) sync felt wrong: "I" and "unbelievable"
+ * got identical windows, and a comma got no pause. This weights by length
+ * (longer words need more time — sublinearly, since singing rate is mostly
+ * syllable rate) and adds a beat after clause/sentence punctuation.
+ */
+export function wordTimingWeight(text: string): number {
+  const word = text.trim()
+  const chars = Array.from(word).length
+  let weight = 0.62 + chars * 0.16
+  if (/[,;:]$/.test(word)) weight += 0.38
+  else if (/[.!?…]$/.test(word)) weight += 0.85
+  return weight
+}
+
+/** Trailing breath left between the last sung word and the next line. */
+function breathMs(spanMs: number, isLastLine: boolean): number {
+  if (isLastLine) return 0
+  if (spanMs <= 1500) return spanMs * 0.1
+  return Math.min(1600, Math.max(200, spanMs * 0.14))
+}
+
+/**
+ * The window the words of a line are actually sung in.
+ *
+ * Two failure modes are squeezed out:
+ *  - Continuous verses: the next line's timestamp is when it *starts*, so
+ *    the previous line's words should finish with a short breath before
+ *    it — not stretch right up to (and visually collide with) the cue.
+ *  - Final line / long interlude gaps: the span to the track end is mostly
+ *    instrumental outro. Stretching words over all of it makes the last
+ *    line crawl; cap the sung window and let the line rest afterwards.
+ */
+function sungSpanMs(spanMs: number, isLastLine: boolean): number {
+  if (spanMs <= 0) return 0
+  if (!isLastLine) return Math.max(1, spanMs - breathMs(spanMs, false))
+  return Math.min(spanMs, Math.min(12000, Math.max(3000, spanMs * 0.65)))
 }
 
 /**
  * Build a flat word timeline for the constellation theme.
  *
- * Word-synced Lyricsfiles supply exact cue times. Otherwise each line's words
- * are evenly spread across the span until the next line (the last line uses
- * the track duration). This is display timing only: it is never written back
- * to the lyric payload or the Rust cache, so line-level LRC is not promoted
- * to real word-level data.
+ * Word-synced Lyricsfiles supply exact cue times. Otherwise each line's
+ * words are distributed by `wordTimingWeight` across the line's sung
+ * window (see `sungSpanMs`). This is display timing only: it is never
+ * written back to the lyric payload or the Rust cache, so line-level LRC
+ * is not promoted to real word-level data.
  */
 export function buildWordCues(lines: LyricLine[], durationMs: number): WordCueView[] {
   const cues: WordCueView[] = []
@@ -36,27 +104,44 @@ export function buildWordCues(lines: LyricLine[], durationMs: number): WordCueVi
   ordered.forEach((line, lineIndex) => {
     const start = line.timeMs
     const next = ordered[lineIndex + 1]?.timeMs
+    const isLast = next === undefined
     const end = next !== undefined
       ? Math.max(start + 1, next)
       : Math.max(start + 1, durationMs || start + 3000)
 
     if (line.words?.length) {
-      line.words.forEach((word, wordIndex) => {
-        const text = word.text.trim()
-        if (!text) return
-        cues.push({ key: `l${lineIndex}w${wordIndex}`, text, timeMs: word.startMs, lineIndex })
+      const words = line.words.filter((word) => word.text.trim())
+      words.forEach((word, wordIndex) => {
+        const cueEnd =
+          word.endMs ??
+          words[wordIndex + 1]?.startMs ??
+          (isLast ? end : Math.max(start + 1, end - breathMs(end - start, false)))
+        cues.push({
+          key: `l${lineIndex}w${wordIndex}`,
+          text: word.text.trim(),
+          timeMs: word.startMs,
+          endMs: Math.max(word.startMs + 1, cueEnd),
+          lineIndex,
+        })
       })
       return
     }
 
     const words = line.text.split(/\s+/).filter(Boolean)
+    if (words.length === 0) return
+    const singSpan = sungSpanMs(end - start, isLast)
+    const totalWeight = words.reduce((sum, word) => sum + wordTimingWeight(word), 0)
+    let cursor = start
     words.forEach((text, wordIndex) => {
+      const dur = (singSpan * wordTimingWeight(text)) / totalWeight
       cues.push({
         key: `l${lineIndex}w${wordIndex}`,
         text,
-        timeMs: start + (wordIndex / words.length) * (end - start),
+        timeMs: Math.round(cursor),
+        endMs: Math.round(cursor + dur),
         lineIndex,
       })
+      cursor += dur
     })
   })
 
