@@ -9,6 +9,7 @@ import {
   persistOffset,
   selectCandidate,
 } from './bridge'
+import { previewLyrics, previewSnapshot } from './preview'
 import { PlaybackClock } from './clock'
 import {
   EMPTY_LYRICS,
@@ -36,25 +37,38 @@ export function usePlayback() {
     let cancelled = false
     let detach: (() => void) | undefined
 
-    void attachPlayback(clockRef.current!, {
-      onSnapshot: (next) => {
-        if (cancelled) return
-        setSnapshot(next)
-        setSongTimeMs(clockRef.current!.songTimeMs())
-      },
-      onLyrics: (next) => {
-        if (!cancelled) setLyrics(next)
-      },
-      onOffset: (event) => {
-        if (!cancelled) setLyrics((previous) => ({ ...previous, offsetMs: event.offsetMs }))
-      },
-    }).then((unlisten) => {
-      if (cancelled) unlisten()
-      else {
-        detach = unlisten
-        setConnected(isTauri())
+    if (!isTauri()) {
+      const startPreview = () => {
+        const sample = { ...previewSnapshot, capturedAtMs: performance.now() }
+        clockRef.current!.ingest(sample)
+        setSnapshot(sample)
+        setLyrics(previewLyrics)
+        setSongTimeMs(0)
       }
-    })
+      startPreview()
+      const loop = window.setInterval(startPreview, previewSnapshot.durationMs)
+      detach = () => window.clearInterval(loop)
+    } else {
+      void attachPlayback(clockRef.current!, {
+        onSnapshot: (next) => {
+          if (cancelled) return
+          setSnapshot(next)
+          setSongTimeMs(clockRef.current!.songTimeMs())
+        },
+        onLyrics: (next) => {
+          if (!cancelled) setLyrics(next)
+        },
+        onOffset: (event) => {
+          if (!cancelled) setLyrics((previous) => ({ ...previous, offsetMs: event.offsetMs }))
+        },
+      }).then((unlisten) => {
+        if (cancelled) unlisten()
+        else {
+          detach = unlisten
+          setConnected(isTauri())
+        }
+      })
+    }
 
     let raf = 0
     let lastPaint = 0
