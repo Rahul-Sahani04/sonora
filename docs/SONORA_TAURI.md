@@ -36,7 +36,7 @@ OS (Spotify) ─▶ PlaybackAdapter ─▶ PlaybackManager ─▶ emit "playback
 | `lrclib/lrc.rs` | `[mm:ss.xx]` LRC parsing (incl. multiple tags per line), Lyricsfile YAML word timings, lyric state normalization. Word cues only when `hasWordSync`. |
 | `lrclib/mod.rs` | Lookup orchestration: cache → `/api/get` → `/api/v2/search` + rank → `/api/get/{id}`, validation (`1..=3600` s), state mapping. |
 | `commands.rs` | Tauri commands + `emit`; `resolve_lyrics` shared with the poll loop. |
-| `lib.rs` / `main.rs` | Builder, state setup, 750 ms background poll loop, handlers. |
+| `lib.rs` / `main.rs` | Builder, state setup, 250 ms background poll loop, handlers. |
 
 ### Cargo.toml crates
 
@@ -63,7 +63,7 @@ OS (Spotify) ─▶ PlaybackAdapter ─▶ PlaybackManager ─▶ emit "playback
 
 ### Commands / events
 
-- Commands: `playback_current`, `playback_clock_anchor`, `lyrics_for_snapshot`,
+- Commands: `playback_current`, `lyrics_current`, `playback_clock_anchor`, `lyrics_for_snapshot`,
   `lyrics_candidates`, `lyrics_select_candidate`, `lyrics_set_offset`,
   `lyrics_get_offset`, `lyrics_clear_cache`.
 - Events: `playback:update` (`PlaybackSnapshot`), `lyrics:update` (`LyricPayload`),

@@ -35,7 +35,7 @@ impl PlaybackAdapter for MacosAdapter {
     async fn sample(&self) -> AdapterSample {
         let output = match tokio::time::timeout(
             Duration::from_secs(3),
-            Command::new("osascript").arg("-e").arg(SCRIPT).output(),
+            Command::new("osascript").kill_on_drop(true).arg("-e").arg(SCRIPT).output(),
         )
         .await
         {

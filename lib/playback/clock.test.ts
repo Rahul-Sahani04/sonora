@@ -75,6 +75,16 @@ describe('PlaybackClock', () => {
     expect(clock.songTimeMs()).toBe(60_500)
   })
 
+  it.each([-750, 750])('snaps immediately on a %i ms seek', (delta) => {
+    let now = 1000
+    const clock = new PlaybackClock({ now: () => now })
+    clock.ingest(snapshot())
+    now += 250
+    const positionMs = 10_250 + delta
+    expect(clock.ingest(snapshot({ positionMs, capturedAtMs: now })).reason).toBe('seek')
+    expect(clock.songTimeMs()).toBe(positionMs)
+  })
+
   it('snaps on track change and on resume', () => {
     let now = 1000
     const clock = new PlaybackClock({ now: () => now })
@@ -113,9 +123,9 @@ describe('PlaybackClock', () => {
     expect(clock.songTimeMs()).toBe(11_350 + 770)
   })
 
-  it('slews below the seek threshold and snaps above it', () => {
+  it('respects a custom seek threshold', () => {
     let now = 1000
-    const clock = new PlaybackClock({ now: () => now })
+    const clock = new PlaybackClock({ now: () => now, seekSnapThresholdMs: 2000 })
     clock.ingest(snapshot())
     now = 1500
     // 1900 ms of drift: under the 2000 ms seek threshold, so it slews.

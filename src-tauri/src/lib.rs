@@ -29,7 +29,8 @@ use tauri::{Emitter, Manager};
 async fn spawn_playback_loop(app: tauri::AppHandle, state: Arc<AppState>) {
     let manager = Arc::clone(&state.playback);
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_millis(750));
+        let mut lookup: Option<tokio::task::JoinHandle<()>> = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
@@ -37,12 +38,23 @@ async fn spawn_playback_loop(app: tauri::AppHandle, state: Arc<AppState>) {
             if !manager.should_emit(&snapshot) {
                 continue;
             }
+            let changed = manager.current().map_or(true, |old| {
+                old.track_id != snapshot.track_id
+                    || matches!(old.status, models::PlaybackStatus::Playing | models::PlaybackStatus::Paused)
+                        != matches!(snapshot.status, models::PlaybackStatus::Playing | models::PlaybackStatus::Paused)
+            });
             manager.commit(snapshot.clone());
 
             // Emit first so the clock can snap immediately, then resolve lyrics
             // asynchronously (cache hit is instant, miss may hit the network).
             let _ = app.emit("playback:update", &snapshot);
 
+            if !changed {
+                continue;
+            }
+            if let Some(previous) = lookup.take() {
+                previous.abort();
+            }
             if matches!(
                 snapshot.status,
                 models::PlaybackStatus::AdOrUnknown
@@ -62,8 +74,23 @@ async fn spawn_playback_loop(app: tauri::AppHandle, state: Arc<AppState>) {
                 continue;
             }
 
-            let payload = commands::resolve_lyrics(&state, &snapshot, true).await;
-            let _ = app.emit("lyrics:update", &payload);
+            let app = app.clone();
+            let state = Arc::clone(&state);
+            lookup = Some(tokio::spawn(async move {
+                loop {
+                    let payload = commands::resolve_lyrics(&state, &snapshot, true).await;
+                    if !state.playback.store_lyrics(&payload) {
+                        return;
+                    }
+                    let _ = app.emit("lyrics:update", &payload);
+                    let retry_secs = match payload.state {
+                        LyricStateKind::Offline | LyricStateKind::Error => 10,
+                        LyricStateKind::NotFound => 600,
+                        _ => return,
+                    };
+                    tokio::time::sleep(Duration::from_secs(retry_secs)).await;
+                }
+            }));
         }
     });
 }
@@ -99,6 +126,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::playback_current,
+            commands::lyrics_current,
             commands::playback_clock_anchor,
             commands::lyrics_for_snapshot,
             commands::lyrics_candidates,

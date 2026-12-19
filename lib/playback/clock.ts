@@ -36,7 +36,7 @@ export class PlaybackClock {
   private anchorMs = 0
   private frozenMs: number | null = null
   // Sub-seek snapshot corrections are slewed instead of stepped: the Rust
-  // side polls Spotify every ~750 ms and each sample lands with a few
+  // side polls Spotify every ~250 ms and each sample lands with a few
   // hundred ms of jitter (AppleScript latency, coarse position reads).
   // Hard-replacing the anchor on every sample made the playhead — and
   // therefore every lyric cue — jump backwards/forwards on each poll.
@@ -49,7 +49,7 @@ export class PlaybackClock {
   constructor(options: PlaybackClockOptions = {}) {
     this.now = options.now ?? (() => performance.now())
     this.clockOffsetMs = options.clockOffsetMs ?? 0
-    this.seekSnapThresholdMs = options.seekSnapThresholdMs ?? 2000
+    this.seekSnapThresholdMs = options.seekSnapThresholdMs ?? 500
   }
 
   /** Feed a fresh snapshot. Returns whether the clock snapped. */
@@ -69,7 +69,7 @@ export class PlaybackClock {
         : null
     const driftMs =
       predictedBaseMs !== null && !trackChanged ? newBaseMs - predictedBaseMs : 0
-    const seeked = !trackChanged && Math.abs(driftMs) > this.seekSnapThresholdMs
+    const seeked = !trackChanged && Math.abs(driftMs) >= this.seekSnapThresholdMs
     const resumed = Boolean(previous && !previous.isPlaying && snapshot.isPlaying)
 
     this.snapshot = snapshot

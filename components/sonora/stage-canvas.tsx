@@ -2,14 +2,21 @@
 
 import { memo, useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import type { PlaybackClock } from '@/lib/playback/clock'
+import { constellationPosition } from '@/lib/playback/lyric-accents'
+import { INK_LANDSCAPE } from './ink-landscape'
 
-export type StageTheme = 'constellation' | 'thread' | 'kinetic'
+export type StageTheme = 'constellation' | 'thread' | 'kinetic' | 'ink'
 export type StageAccent = 'amber' | 'gold' | 'starlight' | 'rose'
 
 interface StageCanvasProps {
   theme: StageTheme
   accent: StageAccent
   pulseKey: number
+  playbackClock: PlaybackClock
+  cueIndex: number
+  cueStart: number
+  cueEnd: number
   isPlaying: boolean
   edgeGlow?: number
   particleIntensity?: number
@@ -20,6 +27,7 @@ const THEME_MODE: Record<StageTheme, number> = {
   constellation: 0,
   thread: 1,
   kinetic: 2,
+  ink: 3,
 }
 
 const ACCENT_RGB: Record<StageAccent, [number, number, number]> = {
@@ -85,12 +93,18 @@ const BACKDROP_FRAG = /* glsl */ `
     return v;
   }
 
+  ${INK_LANDSCAPE}
+
   void main() {
     vec2 uv = gl_FragCoord.xy / u_resolution.xy;
     vec2 p = uv * 2.0 - 1.0;
     p.x *= u_resolution.x / max(u_resolution.y, 1.0);
 
-    float t = u_time * (0.14 + 0.12 * u_playing);
+    if (u_mode >= 2.999) {
+      gl_FragColor = vec4(landscape(uv, p), 1.);
+      return;
+    }
+    float t = u_time * .26;
     float radial = length(p);
 
     // Base deep obsidian canvas (#040508)
@@ -143,13 +157,19 @@ const BACKDROP_FRAG = /* glsl */ `
     float rimSoft = exp(-edgeDist * (7.5 - u_pulse * 2.2)) * (0.45 + 0.55 * edgeWave);
     float beatBoost = (0.42 + u_pulse * 0.72 + 0.14 * u_playing) * u_edgeGlow;
     vec3 rimCol = mix(signalCol, warmCol, edgeWave * 0.5);
-    col += rimCol * (rimTight * 0.52 + rimSoft * 0.24) * beatBoost;
+    col += rimCol * (rimTight * 0.52 + rimSoft * 0.24) * beatBoost * .42;
 
+    if (u_mode > 2.) col = mix(col, landscape(uv, p), smoothstep(2., 3., u_mode));
     gl_FragColor = vec4(col, 1.0);
   }
 `
 
 const PARTICLES_VERT = /* glsl */ `
+  uniform vec2 u_from;
+  uniform vec2 u_to;
+  uniform float u_travel;
+  uniform float u_density;
+  attribute float aTrail;
   attribute float aSeed;
   attribute float aSize;
   attribute float aColorMix;
@@ -168,8 +188,28 @@ const PARTICLES_VERT = /* glsl */ `
   varying vec3 vAccent;
 
   void main() {
+    // Stable seeds preserve each particle across successive vocal cues.
+    if (aTrail > .5) {
+      float phase = smoothstep(0., 1., clamp(u_travel * 1.45 - .45 * aSeed, 0., 1.));
+      vec2 center = mix(u_from, u_to, phase);
+      float flight = sin(phase * 3.14159);
+      float theta = 6.28318 * aColorMix + u_time * .42 + phase * 3.;
+      float radius = (.007 + .083 * aSeed * aSeed) * (1. + flight * 1.8);
+      vec3 dust = vec3(cos(theta), sin(theta), sin(theta * 2.)) * radius;
+      dust.y += flight * (.08 + position.y * .019);
+      dust.z += flight * position.z * .16;
+      vec4 projected = projectionMatrix * modelViewMatrix * vec4(dust * 2.2, 1.);
+      projected.xy += center * projected.w;
+      gl_Position = projected;
+      gl_PointSize = u_dpr * (.55 + aSize * .19 + flight * .45);
+      vAlpha = (.14 + .22 * flight) * u_particleGlow * u_density;
+      vAccent = mix(vec3(.96, .95, .93), u_accent, step(.52, aSeed));
+      vSoftness = .06;
+      vColorMix = 0.;
+      return;
+    }
     vec3 pos = position;
-    float t = u_time * (0.35 + 0.45 * u_playing);
+    float t = u_time * .8;
 
     // Mode 0: gentle orbital parallax & radial pulse on word cue
     vec3 p0 = pos;
@@ -205,7 +245,7 @@ const PARTICLES_VERT = /* glsl */ `
     gl_Position = projectionMatrix * mvPosition;
 
     float modeAlpha = (0.62 * w0 + 0.34 * w1 + 0.46 * w2) / wSum;
-    vAlpha = twinkle * modeAlpha * (0.8 + u_pulse * 0.35) * u_particleGlow;
+    vAlpha = twinkle * modeAlpha * (0.8 + u_pulse * 0.35) * u_particleGlow * (1. - smoothstep(2., 3., u_mode));
     vColorMix = aColorMix;
     vSoftness = mix(0.45, 0.12, w1);
     vAccent = u_accent;
@@ -240,18 +280,27 @@ export const StageCanvas = memo(function StageCanvas({
   theme,
   accent,
   pulseKey,
+  playbackClock,
+  cueIndex,
+  cueStart,
+  cueEnd,
   isPlaying,
   edgeGlow = 1,
   particleIntensity = 1,
   motionSpeed = 1,
 }: StageCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const redraw = useRef<(() => void) | null>(null)
   const targetModeRef = useRef<number>(THEME_MODE[theme])
   const targetAccentRef = useRef<[number, number, number]>(ACCENT_RGB[accent])
   const targetPlayingRef = useRef<number>(isPlaying ? 1 : 0)
   const targetEdgeGlowRef = useRef<number>(edgeGlow)
   const targetParticleRef = useRef<number>(particleIntensity)
   const targetSpeedRef = useRef<number>(motionSpeed)
+  const cueRef = useRef({ cueIndex, cueStart, cueEnd })
+  useEffect(() => {
+    cueRef.current = { cueIndex, cueStart, cueEnd }
+  }, [cueIndex, cueStart, cueEnd])
   const pulseRef = useRef<number>(0)
   const lastPulseKeyRef = useRef<number>(pulseKey)
 
@@ -287,6 +336,10 @@ export const StageCanvas = memo(function StageCanvas({
   }, [pulseKey])
 
   useEffect(() => {
+    redraw.current?.()
+  }, [theme, accent, isPlaying, edgeGlow, particleIntensity])
+
+  useEffect(() => {
     const container = containerRef.current
     if (!container) return
 
@@ -306,7 +359,7 @@ export const StageCanvas = memo(function StageCanvas({
       return
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
     renderer.setPixelRatio(dpr)
     renderer.domElement.className = 'stage-webgl'
     renderer.domElement.setAttribute('aria-hidden', 'true')
@@ -338,7 +391,10 @@ export const StageCanvas = memo(function StageCanvas({
     const ptCamera = new THREE.PerspectiveCamera(52, 1, 0.1, 40)
     ptCamera.position.set(0, 0, 7.5)
 
-    const count = 420
+    const ambientCount = 420
+    const count = 40000
+    const trails = new Float32Array(count)
+    trails.fill(1, ambientCount)
     const rand = mulberry32(42019)
     const positions = new Float32Array(count * 3)
     const seeds = new Float32Array(count)
@@ -355,12 +411,18 @@ export const StageCanvas = memo(function StageCanvas({
     }
 
     const ptGeo = new THREE.BufferGeometry()
+    ptGeo.setDrawRange(0, ambientCount)
+    ptGeo.setAttribute('aTrail', new THREE.BufferAttribute(trails, 1))
     ptGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     ptGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
     ptGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
     ptGeo.setAttribute('aColorMix', new THREE.BufferAttribute(colorMix, 1))
 
     const ptUniforms = {
+      u_from: { value: new THREE.Vector2() },
+      u_to: { value: new THREE.Vector2() },
+      u_travel: { value: 1 },
+      u_density: { value: 0 },
       u_time: { value: 0 },
       u_mode: { value: targetModeRef.current },
       u_pulse: { value: 0 },
@@ -384,7 +446,7 @@ export const StageCanvas = memo(function StageCanvas({
     const syncSize = () => {
       const width = Math.max(container.clientWidth, 1)
       const height = Math.max(container.clientHeight, 1)
-      const currentDpr = Math.min(window.devicePixelRatio || 1, 2)
+      const currentDpr = Math.min(window.devicePixelRatio || 1, 1.5)
       renderer.setPixelRatio(currentDpr)
       renderer.setSize(width, height, false)
       bgUniforms.u_resolution.value.set(width * currentDpr, height * currentDpr)
@@ -405,15 +467,49 @@ export const StageCanvas = memo(function StageCanvas({
     resizeObserver.observe(container)
 
     if (reducedMotion) {
-      renderer.clear()
-      renderer.render(bgScene, bgCamera)
-      renderer.render(ptScene, ptCamera)
+      redraw.current = () => {
+        bgUniforms.u_mode.value = ptUniforms.u_mode.value = targetModeRef.current
+        bgUniforms.u_accent.value.set(...targetAccentRef.current)
+        ptUniforms.u_accent.value.copy(bgUniforms.u_accent.value)
+        bgUniforms.u_edgeGlow.value = targetEdgeGlowRef.current
+        ptUniforms.u_particleGlow.value = targetParticleRef.current
+        renderer.clear()
+        renderer.render(bgScene, bgCamera)
+        renderer.render(ptScene, ptCamera)
+      }
+      redraw.current()
     } else {
       const clock = new THREE.Clock()
       let elapsed = 0
+      let budget = 10000
+      let frameAverage = 1 / 60
+      let sampleCount = 0
+      // Match the inset of the DOM star chart in normalized device coordinates.
+      const mobile = window.matchMedia('(max-width: 760px)')
+      const projectStar = (index: number, point: THREE.Vector2) => {
+        const [x, y] = constellationPosition(index)
+        const narrow = mobile.matches
+        point.set((x / 50 - 1) * (narrow ? .94 : .92), (1 - y / 50) * (narrow ? .89 : .93) + (narrow ? .07 : .05))
+      }
       renderer.setAnimationLoop(() => {
         const dt = Math.min(clock.getDelta(), 1 / 30)
-        elapsed += dt * targetSpeedRef.current
+        elapsed += dt * targetSpeedRef.current * targetPlayingRef.current
+        const cue = cueRef.current
+        const tracing = targetModeRef.current === 0 && cue.cueIndex >= 0 && targetParticleRef.current > 0
+        if (tracing) {
+          frameAverage += (dt - frameAverage) * .05
+          if (++sampleCount >= 90) {
+            sampleCount = 0
+            if (frameAverage > .020) budget = Math.max(2500, budget / 2)
+            else if (frameAverage < .0175) budget = Math.min(count, budget * 2)
+          }
+          projectStar(Math.max(0, cue.cueIndex - 1), ptUniforms.u_from.value)
+          projectStar(cue.cueIndex, ptUniforms.u_to.value)
+          const duration = Math.max(1, Math.min(420, cue.cueEnd - cue.cueStart))
+          ptUniforms.u_travel.value = THREE.MathUtils.clamp((playbackClock.songTimeMs() - cue.cueStart) / duration, 0, 1)
+          ptUniforms.u_density.value = 480 / budget
+        }
+        ptGeo.setDrawRange(0, tracing ? budget : ambientCount)
 
         const modeBlend = 1 - Math.exp(-5.5 * dt)
         bgUniforms.u_mode.value += (targetModeRef.current - bgUniforms.u_mode.value) * modeBlend
@@ -439,6 +535,9 @@ export const StageCanvas = memo(function StageCanvas({
         pulseRef.current *= Math.exp(-3.4 * targetSpeedRef.current * dt)
         if (pulseRef.current < 0.001) pulseRef.current = 0
 
+        ptCamera.position.x = Math.sin(elapsed * .17) * .14
+        ptCamera.position.y = Math.sin(elapsed * .13) * .08
+        ptCamera.lookAt(0, 0, 0)
         bgUniforms.u_time.value = elapsed
         bgUniforms.u_pulse.value = pulseRef.current
         ptUniforms.u_time.value = elapsed
@@ -451,6 +550,7 @@ export const StageCanvas = memo(function StageCanvas({
     }
 
     return () => {
+      redraw.current = null
       resizeObserver.disconnect()
       renderer.setAnimationLoop(null)
       bgGeo.dispose()
@@ -461,7 +561,7 @@ export const StageCanvas = memo(function StageCanvas({
       renderer.forceContextLoss?.()
       renderer.domElement.remove()
     }
-  }, [])
+  }, [playbackClock])
 
   return <div className="stage-canvas" ref={containerRef} aria-hidden="true" />
 })

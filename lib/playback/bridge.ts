@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { PlaybackClock } from './clock'
 import {
   EVENTS,
+  EMPTY_LYRICS,
   type LyricCandidate,
   type LyricOffsetEvent,
   type LyricPayload,
@@ -50,27 +51,49 @@ export async function attachPlayback(
 
   await calibrateClock(clock)
 
-  const initial = await readCurrentSnapshot()
-  if (initial) {
-    clock.ingest(initial)
-    handlers.onSnapshot(initial)
+  let current: PlaybackSnapshot | null = null
+  let receivedLyrics = false
+  const acceptSnapshot = (next: PlaybackSnapshot) => {
+    if (current && next.capturedAtMs < current.capturedAtMs) return
+    if (current?.trackId !== next.trackId) {
+      receivedLyrics = false
+      clock.setUserOffsetMs(0)
+      handlers.onLyrics({ ...EMPTY_LYRICS, trackId: next.trackId })
+    }
+    current = next
+    clock.ingest(next)
+    handlers.onSnapshot(next)
+  }
+  const acceptLyrics = (payload: LyricPayload) => {
+    if (payload.trackId !== current?.trackId) return
+    receivedLyrics = true
+    clock.setUserOffsetMs(payload.offsetMs)
+    handlers.onLyrics(payload)
   }
 
   const unlisteners: UnlistenFn[] = []
-  unlisteners.push(
-    await listen<PlaybackSnapshot>(EVENTS.playbackUpdate, (event) => {
-      clock.ingest(event.payload)
-      handlers.onSnapshot(event.payload)
-    }),
-    await listen<LyricPayload>(EVENTS.lyricsUpdate, (event) => {
-      clock.setUserOffsetMs(event.payload.offsetMs ?? 0)
-      handlers.onLyrics(event.payload)
-    }),
-    await listen<LyricOffsetEvent>(EVENTS.lyricsOffset, (event) => {
-      clock.setUserOffsetMs(event.payload.offsetMs)
-      handlers.onOffset(event.payload)
-    }),
-  )
+  try {
+    unlisteners.push(await listen<LyricPayload>(EVENTS.lyricsUpdate, ({ payload }) => {
+      acceptLyrics(payload)
+    }))
+    unlisteners.push(await listen<LyricOffsetEvent>(EVENTS.lyricsOffset, ({ payload }) => {
+      if (payload.trackId !== current?.trackId) return
+      clock.setUserOffsetMs(payload.offsetMs)
+      handlers.onOffset(payload)
+    }))
+    unlisteners.push(await listen<PlaybackSnapshot>(EVENTS.playbackUpdate, ({ payload }) => {
+      acceptSnapshot(payload)
+    }))
+    const initial = await readCurrentSnapshot()
+    if (initial) acceptSnapshot(initial)
+    if (!receivedLyrics) {
+      const payload = await invoke<LyricPayload | null>('lyrics_current')
+      if (payload && !receivedLyrics) acceptLyrics(payload)
+    }
+  } catch (error) {
+    unlisteners.forEach((unlisten) => unlisten())
+    throw error
+  }
 
   let detached = false
   return () => {

@@ -35,10 +35,10 @@ import {
 } from '@/lib/playback/word-cues'
 import type { LyricLine } from '@/lib/playback/types'
 import { usePlayback } from '@/lib/playback/use-playback'
-import { StageCanvas, type StageAccent } from './stage-canvas'
+import { StageCanvas, type StageAccent, type StageTheme } from './stage-canvas'
 import { StageControls } from './stage-controls'
 
-type Theme = 'constellation' | 'thread' | 'kinetic'
+type Theme = StageTheme
 
 const ACCENT_OPTIONS: { id: StageAccent; label: string; swatch: string }[] = [
   { id: 'amber', label: 'Amber glow', swatch: '#ff8a2b' },
@@ -54,6 +54,7 @@ const themeOptions: { id: Theme; label: string; sub: string }[] = [
   { id: 'constellation', label: 'Star map', sub: '01' },
   { id: 'thread', label: 'Messages', sub: '02' },
   { id: 'kinetic', label: 'Kinetic type', sub: '03' },
+  { id: 'ink', label: 'Ink', sub: '04' },
 ]
 
 function formatTime(ms: number) {
@@ -235,7 +236,7 @@ export function LyricStudio() {
     >
       <header className="topbar">
         <a className="brand" href="#home" aria-label="SONORA home">
-          <span className="brand-mark"><i /><i /><i /></span>SONORA
+          <img src="/icon.svg" width="30" height="30" alt="" />SONORA
         </a>
         <div className="topbar-center">
           <span className="live-dot" /> NOW PLAYING <span className="topbar-divider">/</span>{' '}
@@ -265,6 +266,10 @@ export function LyricStudio() {
             theme={theme}
             accent={settings.accent}
             pulseKey={pulseKey}
+            playbackClock={clock}
+            cueIndex={activeCueIndex}
+            cueStart={wordCues[activeCueIndex]?.timeMs ?? 0}
+            cueEnd={wordCues[activeCueIndex]?.endMs ?? 0}
             isPlaying={isPlaying}
             edgeGlow={settings.edgeGlow}
             particleIntensity={settings.particles}
@@ -290,6 +295,9 @@ export function LyricStudio() {
                   showAccents={settings.showAccents}
                 />
               )}
+              {theme === 'ink' && (
+                <InkLyrics line={lines[activeIndex]} activeWord={activeWord} />
+              )}
               {theme === 'kinetic' && (
                 <KineticLyrics
                   lyrics={lines}
@@ -309,15 +317,6 @@ export function LyricStudio() {
           ) : (
             <StageMessage title={emptyState.title} detail={emptyState.detail} />
           )}
-          <div className="stage-caption">
-            <span className="caption-dot" />
-            {theme === 'constellation'
-              ? 'WORDS, ONE AT A TIME'
-              : theme === 'thread'
-                ? 'A CONVERSATION IN VERSE'
-                : 'WORDS IN MOTION'}
-            <span className="stage-caption-line" />
-          </div>
         </div>
 
         <div className="mode-bar">
@@ -515,7 +514,6 @@ const Constellation = memo(function Constellation({ cues, activeCueIndex, cuePro
     cues[windowStart - 1].lineIndex === currentCue?.lineIndex) {
     windowStart--
   }
-  const anchor = constellationPosition(currentCue?.lineIndex ?? 0)
   const stars = cues.slice(windowStart, windowEnd).map((cue, localIndex) => {
     const index = windowStart + localIndex
     return {
@@ -528,15 +526,9 @@ const Constellation = memo(function Constellation({ cues, activeCueIndex, cuePro
     }
   })
 
-  const panX = (50 - anchor[0]) * 0.1
-  const panY = (50 - anchor[1]) * 0.08
-
   return (
     <div className="constellation-field" aria-live="off">
-      <div
-        className="constellation-camera"
-        style={{ transform: `translate3d(${panX}%, ${panY}%, 0)` }}
-      >
+      <div className="constellation-camera">
         <svg className="constellation-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {stars.slice(0, -1).map((node, i) => {
             const next = stars[i + 1]
@@ -588,7 +580,7 @@ const Constellation = memo(function Constellation({ cues, activeCueIndex, cuePro
 
 // A provider may split a sung word into syllables. Reveal the complete
 // written word at its first cue, keeping the remaining words in layout.
-function messageWords(lyric: LyricLine) {
+function wholeWords(lyric: LyricLine) {
   const cues = lyric.words
   if (!cues?.length || !cues.some((cue) => /\s/.test(cue.text))) {
     return (cues?.length ? cues.map((cue) => cue.text) : lyric.text.trim().split(/\s+/))
@@ -611,6 +603,31 @@ function messageWords(lyric: LyricLine) {
   })
   return words
 }
+
+const InkLyrics = memo(function InkLyrics({ line, activeWord }: {
+  line?: LyricLine
+  activeWord: number
+}) {
+  const words = line ? wholeWords(line) : []
+  const current = words.findLastIndex((word) => word.index <= activeWord)
+  const start = Math.max(0, Math.floor(current / 4) * 4)
+  return (
+    <div className="ink-view">
+      <div className="ink-flight" aria-hidden="true">
+        <i /><i /><i />
+      </div>
+      {line && (
+        <div className="ink-phrase" key={`${line.timeMs}-${start}`}>
+          {words.slice(start, start + 4).map(({ text, index }, i) => (
+            <span key={i} data-visible={index <= activeWord} data-current={start + i === current}>
+              {text}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+})
 
 const MessageThread = memo(function MessageThread({
   lyrics,
@@ -637,7 +654,7 @@ const MessageThread = memo(function MessageThread({
           const past = index < activeIndex
           const outgoing = index % 2 === 1
           const content = current
-            ? messageWords(lyric).map(({ text, index: cue }, i) => (
+            ? wholeWords(lyric).map(({ text, index: cue }, i) => (
                 <Fragment key={i}>
                   {i > 0 && ' '}
                   <span className="bubble-word" data-visible={cue <= activeWord}>{text}</span>
@@ -722,8 +739,12 @@ function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>, rows: Lyri
     if (Math.abs(delta) < 1) return
 
     list.animate(
-      [{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0px)' }],
-      { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'none' },
+      [
+        { transform: `translateY(${delta}px)` },
+        { transform: `translateY(${-delta * .025}px)`, offset: .72 },
+        { transform: 'translateY(0px)' },
+      ],
+      { duration: 320, easing: EASE_OUT, fill: 'none' },
     )
   }, [listRef, rows])
 }

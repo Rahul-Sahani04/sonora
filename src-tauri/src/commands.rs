@@ -22,6 +22,14 @@ pub fn playback_current(state: State<'_, Arc<AppState>>) -> Option<PlaybackSnaps
     state.playback.current()
 }
 
+// A newly attached window may have missed the one-time lyrics event.
+#[tauri::command]
+pub fn lyrics_current(state: State<'_, Arc<AppState>>) -> Option<LyricPayload> {
+    let mut payload = state.playback.current_lyrics()?;
+    payload.offset_ms = state.cache.get_offset(&payload.track_id);
+    Some(payload)
+}
+
 /// Backend monotonic clock in ms since process start. The frontend subtracts
 /// this from `performance.now()` once to rebase snapshot `captured_at_ms`.
 #[tauri::command]
@@ -73,7 +81,9 @@ pub async fn lyrics_select_candidate(
     state.cache.set_override(&track_id, record_id);
 
     let payload = lrclib::payload_from(&track_id, &record, &state.cache, "manual");
-    let _ = app.emit("lyrics:update", &payload);
+    if state.playback.store_lyrics(&payload) {
+        let _ = app.emit("lyrics:update", &payload);
+    }
     Ok(payload)
 }
 
