@@ -234,6 +234,20 @@ export function wordEmoji(rawWord: string, seed?: number): string | null {
   return pickEmojiCandidate(candidates, cleaned, seed)
 }
 
+/** Pick distinct matching cues once per line, independently of playback position. */
+export function kineticStickers(
+  words: { text: string; index: number }[],
+  seed: number,
+): Map<number, string> {
+  const matches = words.flatMap(({ text, index }) => {
+    const emoji = wordEmoji(text, seed + index)
+    return emoji ? [{ index, emoji, rank: pseudoRandom(seed + index + 1) }] : []
+  })
+  const count = 1 + Math.floor(pseudoRandom(seed) * Math.min(4, matches.length))
+  matches.sort((a, b) => a.rank - b.rank)
+  return new Map(matches.slice(0, count).map(({ index, emoji }) => [index, emoji]))
+}
+
 /**
  * Determine if a word should receive subtle editorial italic emphasis in Kinetic mode.
  */

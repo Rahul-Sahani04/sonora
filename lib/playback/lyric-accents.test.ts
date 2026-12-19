@@ -5,10 +5,27 @@ import {
   detectLocationPlace,
   emojiSeedFor,
   isEditorialWord,
+  kineticStickers,
   wordEmoji,
 } from './lyric-accents'
 
 describe('lyric-accents', () => {
+  it('chooses one to four stable stickers only at matching word cues', () => {
+    const words = ['heart', 'the', 'rain', 'car', 'pain', 'heart'].map((text, index) => ({ text, index }))
+    const counts = new Set<number>()
+    for (let seed = 0; seed < 100; seed++) {
+      const picks = kineticStickers(words, seed)
+      expect(picks).toEqual(kineticStickers(words, seed))
+      counts.add(picks.size)
+      for (const [index, emoji] of picks) {
+        expect(emoji).toBe(wordEmoji(words[index].text, seed + index))
+      }
+    }
+    expect(counts).toEqual(new Set([1, 2, 3, 4]))
+    expect(kineticStickers([words[1]], 42).size).toBe(0)
+    expect([...kineticStickers([words[2]], 42).keys()]).toEqual([2])
+  })
+
   it('maps expressive words to inline emoji accents', () => {
     expect(wordEmoji('car')).toBe('🚗')
     expect(wordEmoji('Rain,')).toBe('🌧️')

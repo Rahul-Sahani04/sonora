@@ -15,7 +15,9 @@ import {
   constellationPosition,
   constellationScale,
   detectLocationPlace,
+  emojiSeedFor,
   isEditorialWord,
+  kineticStickers,
   loadEmojiIndex,
   wordEmoji,
 } from '@/lib/playback/lyric-accents'
@@ -72,12 +74,12 @@ export function LyricStudio() {
   const [theme, setTheme] = useState<Theme>('constellation')
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
   const [controlsOpen, setControlsOpen] = useState(false)
-  const [, setAccentsReady] = useState(false)
+  const [accentsReady, setAccentsReady] = useState(false)
+  const [playSalt] = useState(() => Math.floor(Math.random() * 0x100000000))
 
   useEffect(() => {
     setSettings(loadStageSettings())
-    // The vivid-word index drives Kinetic's typographic accents (keyword
-    // scale/italic), not rendered emojis.
+    // The index supplies additional word matches for typography and stickers.
     void loadEmojiIndex().then((loaded) => {
       if (loaded) setAccentsReady(true)
     })
@@ -131,6 +133,13 @@ export function LyricStudio() {
   }, [state, durationMs, lyrics.lines])
 
   const activeIndex = useMemo(() => activeLineIndex(lines, songTimeMs), [lines, songTimeMs])
+
+  const activeLine = lines[activeIndex]
+  const stickers = useMemo(() => {
+    if (!settings.showAccents || !activeLine) return new Map<number, string>()
+    const seed = emojiSeedFor(lyrics.trackId, playSalt, activeIndex, 0)
+    return kineticStickers(wholeWords(activeLine), seed)
+  }, [activeLine, activeIndex, lyrics.trackId, playSalt, settings.showAccents, accentsReady])
 
   // Constellation runs on its own word queue; Messages & Kinetic also use it
   // when exact word-level sync isn't provided by the lyric source.
@@ -300,6 +309,7 @@ export function LyricStudio() {
               )}
               {theme === 'kinetic' && (
                 <KineticLyrics
+                  stickers={stickers}
                   lyrics={lines}
                   activeIndex={activeIndex}
                   activeWord={activeWord}
@@ -750,6 +760,7 @@ function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>, rows: Lyri
 }
 
 const KineticLyrics = memo(function KineticLyrics({
+  stickers,
   lyrics,
   activeIndex,
   activeWord,
@@ -773,13 +784,13 @@ const KineticLyrics = memo(function KineticLyrics({
   showAccents: boolean
   kineticFill: boolean
   providerLabel: string
+  stickers: ReadonlyMap<number, string>
 }) {
   // Kinetic poster composition: the sung line is the huge focal phrase;
   // neighbouring lines appear only as small fragments around it (previous
   // flipped, next leaning in) instead of three competing full lines. Words
   // pop in one by one on their vocal cue (upcoming words hold their place
-  // invisibly) and settle at a slight tilt. No inline emojis — emphasis is
-  // typographic (keyword scale, editorial italic/underline, fill sweep).
+  // invisibly) and settle at a slight tilt. Stickers sit outside the text flow.
   const centerIdx = activeIndex >= 0 ? activeIndex : 0
   const windowStart = Math.max(0, centerIdx - 1)
   const windowEnd = Math.min(lyrics.length, centerIdx + 2)
@@ -847,9 +858,6 @@ const KineticLyrics = memo(function KineticLyrics({
             ? editorialIndex
             : tokens.reduce((best, token, i) => token.trim().length > tokens[best].trim().length ? i : best, 0)
 
-          const sticker = keywordTokenIndex >= 0 && activeWord >= keywordTokenIndex && !isSyllableStream
-            ? wordEmoji(tokens[keywordTokenIndex])
-            : null
           const lineStyle: CSSProperties | undefined =
             future && index === activeIndex + 1
               ? {
@@ -876,6 +884,7 @@ const KineticLyrics = memo(function KineticLyrics({
                     const isUpcoming = active && tokenIndex > activeWord
                     const trimmed = token.trim()
                     const editorial = active && trimmed ? isEditorialWord(trimmed) : false
+                    const sticker = !isUpcoming ? stickers.get(tokenIndex) : undefined
                     const keyword = tokenIndex === keywordTokenIndex
                     // Words pop in one by one on their cue and settle at a
                     // small deterministic tilt (poster set-type feel). The
@@ -931,7 +940,7 @@ const KineticLyrics = memo(function KineticLyrics({
                         <span className="kinetic-word-text" style={fillStyle}>
                           {hasEmbeddedSpaces ? token.replace(/ +$/, '\u00A0') : token}
                         </span>
-                        {keyword && sticker && <span aria-hidden="true" className="poster-sticker">{sticker}</span>}
+                        {sticker && <span aria-hidden="true" className="poster-sticker">{sticker}</span>}
                         {!hasEmbeddedSpaces && tokenIndex < tokens.length - 1 ? ' ' : ''}
                       </span>
                     )
