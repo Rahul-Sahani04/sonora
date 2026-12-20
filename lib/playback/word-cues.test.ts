@@ -57,8 +57,25 @@ describe('buildWordCues', () => {
 
   it('does not stretch the final line over a long instrumental outro', () => {
     const cues = buildWordCues([line(1000, 'a b')], 21_000)
-    expect(cues.map((cue) => cue.timeMs)).toEqual([1000, 7000])
-    expect(cues[1].endMs).toBe(13_000)
+    expect(cues.map((cue) => cue.timeMs)).toEqual([1000, 2500])
+    expect(cues[1].endMs).toBe(4000)
+  })
+
+  it('leaves room for an instrumental break and preserves explicit sustained vocals', () => {
+    const cues = buildWordCues([
+      line(0, 'Come back'),
+      line(24000, 'stay', [{ text: 'stay', startMs: 24000, endMs: 39500 }]),
+      line(40000, 'now'),
+    ], 44000)
+    expect(cues[1].timeMs).toBeLessThan(2000)
+    expect(cues[1].endMs).toBeLessThan(4000)
+    expect(cues[2].endMs).toBe(39500)
+    expect(cues[3].timeMs).toBe(40000)
+  })
+
+  it('distinguishes vowel groups and sustained sounds at equal lengths', () => {
+    expect(wordTimingWeight('radio')).toBeGreaterThan(wordTimingWeight('light'))
+    expect(wordTimingWeight('oooooh')).toBeGreaterThan(wordTimingWeight('bright'))
   })
 
   it('uses the track duration for the final line', () => {
@@ -94,7 +111,7 @@ describe('buildWordCues', () => {
       6000,
     )
     expect(cues.map((cue) => cue.text)).toEqual(['early', 'word', 'later'])
-    expect(cues.map((cue) => cue.timeMs)).toEqual([0, 1367, 3000])
+    expect(cues.map((cue) => cue.timeMs)).toEqual([0, 1504, 3000])
   })
 
   it('returns nothing for an empty lyric', () => {

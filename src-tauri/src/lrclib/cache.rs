@@ -91,14 +91,22 @@ impl LyricsCache {
             .unwrap_or(0)
     }
 
-    pub fn set_offset(&self, track_id: &str, offset_ms: i64) {
+    pub fn set_offset(&self, track_id: &str, offset_ms: i64) -> std::io::Result<()> {
         let mut data = self.data.write().expect("cache lock poisoned");
-        if offset_ms == 0 {
-            data.offsets.remove(track_id);
+        let previous = if offset_ms == 0 {
+            data.offsets.remove(track_id)
         } else {
-            data.offsets.insert(track_id.to_string(), offset_ms);
+            data.offsets.insert(track_id.to_string(), offset_ms)
+        };
+        if let Err(error) = self.write_disk(&data) {
+            if let Some(offset) = previous {
+                data.offsets.insert(track_id.to_string(), offset);
+            } else {
+                data.offsets.remove(track_id);
+            }
+            return Err(error);
         }
-        let _ = self.write_disk(&data);
+        Ok(())
     }
 
     pub fn get_override(&self, track_id: &str) -> Option<u64> {
@@ -205,11 +213,25 @@ mod tests {
         let cache = LyricsCache::open(&path).unwrap();
 
         assert_eq!(cache.get_offset("t1"), 0);
-        cache.set_offset("t1", -1200);
+        cache.set_offset("t1", -1200).unwrap();
         cache.set_override("t1", 777);
         let reopened = LyricsCache::open(&path).unwrap();
         assert_eq!(reopened.get_offset("t1"), -1200);
         assert_eq!(reopened.get_override("t1"), Some(777));
+        assert_eq!(reopened.get_offset("other"), 0);
+        reopened.set_offset("t1", 0).unwrap();
+        assert_eq!(LyricsCache::open(&path).unwrap().get_offset("t1"), 0);
+    }
+
+    #[test]
+    fn failed_offset_save_preserves_previous_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.json");
+        let cache = LyricsCache::open(&path).unwrap();
+        cache.set_offset("t1", 150).unwrap();
+        fs::create_dir(path.with_extension("json.tmp")).unwrap();
+        assert!(cache.set_offset("t1", 200).is_err());
+        assert_eq!(cache.get_offset("t1"), 150);
     }
 
     #[test]

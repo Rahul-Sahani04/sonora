@@ -14,6 +14,7 @@ interface StageCanvasProps {
   accent: StageAccent
   pulseKey: number
   playbackClock: PlaybackClock
+  previousStarCount: number
   cueIndex: number
   cueStart: number
   cueEnd: number
@@ -65,6 +66,7 @@ const BACKDROP_FRAG = /* glsl */ `
   uniform float u_playing;
   uniform vec3 u_accent;
   uniform float u_edgeGlow;
+  uniform float u_scene;
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -165,7 +167,8 @@ const BACKDROP_FRAG = /* glsl */ `
 `
 
 const PARTICLES_VERT = /* glsl */ `
-  uniform vec2 u_from;
+  uniform vec2 u_origins[8];
+  uniform int u_originCount;
   uniform vec2 u_to;
   uniform float u_travel;
   uniform float u_density;
@@ -191,7 +194,11 @@ const PARTICLES_VERT = /* glsl */ `
     // Stable seeds preserve each particle across successive vocal cues.
     if (aTrail > .5) {
       float phase = smoothstep(0., 1., clamp(u_travel * 1.45 - .45 * aSeed, 0., 1.));
-      vec2 center = mix(u_from, u_to, phase);
+      int origin = int(aColorMix * float(u_originCount));
+      vec2 center = mix(u_origins[min(origin, 7)], u_to, phase);
+      if (u_originCount > 1) {
+        center.y += .14 * sin(phase * 3.14159) * sin(aSeed * 6.28318);
+      }
       float flight = sin(phase * 3.14159);
       float theta = 6.28318 * aColorMix + u_time * .42 + phase * 3.;
       float radius = (.007 + .083 * aSeed * aSeed) * (1. + flight * 1.8);
@@ -282,6 +289,7 @@ export const StageCanvas = memo(function StageCanvas({
   pulseKey,
   playbackClock,
   cueIndex,
+  previousStarCount,
   cueStart,
   cueEnd,
   isPlaying,
@@ -297,10 +305,10 @@ export const StageCanvas = memo(function StageCanvas({
   const targetEdgeGlowRef = useRef<number>(edgeGlow)
   const targetParticleRef = useRef<number>(particleIntensity)
   const targetSpeedRef = useRef<number>(motionSpeed)
-  const cueRef = useRef({ cueIndex, cueStart, cueEnd })
+  const cueRef = useRef({ cueIndex, cueStart, cueEnd, previousStarCount })
   useEffect(() => {
-    cueRef.current = { cueIndex, cueStart, cueEnd }
-  }, [cueIndex, cueStart, cueEnd])
+    cueRef.current = { cueIndex, cueStart, cueEnd, previousStarCount }
+  }, [cueIndex, cueStart, cueEnd, previousStarCount])
   const pulseRef = useRef<number>(0)
   const lastPulseKeyRef = useRef<number>(pulseKey)
 
@@ -375,6 +383,7 @@ export const StageCanvas = memo(function StageCanvas({
       u_pulse: { value: 0 },
       u_playing: { value: targetPlayingRef.current },
       u_accent: { value: new THREE.Vector3(initialAccent[0], initialAccent[1], initialAccent[2]) },
+      u_scene: { value: 0 },
       u_edgeGlow: { value: targetEdgeGlowRef.current },
     }
     const bgGeo = new THREE.PlaneGeometry(2, 2)
@@ -419,7 +428,8 @@ export const StageCanvas = memo(function StageCanvas({
     ptGeo.setAttribute('aColorMix', new THREE.BufferAttribute(colorMix, 1))
 
     const ptUniforms = {
-      u_from: { value: new THREE.Vector2() },
+      u_origins: { value: Array.from({ length: 8 }, () => new THREE.Vector2()) },
+      u_originCount: { value: 1 },
       u_to: { value: new THREE.Vector2() },
       u_travel: { value: 1 },
       u_density: { value: 0 },
@@ -503,7 +513,10 @@ export const StageCanvas = memo(function StageCanvas({
             if (frameAverage > .020) budget = Math.max(2500, budget / 2)
             else if (frameAverage < .0175) budget = Math.min(count, budget * 2)
           }
-          projectStar(Math.max(0, cue.cueIndex - 1), ptUniforms.u_from.value)
+          ptUniforms.u_originCount.value = Math.max(1, cue.previousStarCount)
+          for (let i = 0; i < ptUniforms.u_originCount.value; i++) {
+            projectStar(Math.max(0, cue.cueIndex - 1 - i), ptUniforms.u_origins.value[i])
+          }
           projectStar(cue.cueIndex, ptUniforms.u_to.value)
           const duration = Math.max(1, Math.min(420, cue.cueEnd - cue.cueStart))
           ptUniforms.u_travel.value = THREE.MathUtils.clamp((playbackClock.songTimeMs() - cue.cueStart) / duration, 0, 1)
@@ -538,6 +551,8 @@ export const StageCanvas = memo(function StageCanvas({
         ptCamera.position.x = Math.sin(elapsed * .17) * .14
         ptCamera.position.y = Math.sin(elapsed * .13) * .08
         ptCamera.lookAt(0, 0, 0)
+        const scene = Math.sin(lastPulseKeyRef.current * 1.7)
+        bgUniforms.u_scene.value += (scene - bgUniforms.u_scene.value) * (1 - Math.exp(-1.8 * dt))
         bgUniforms.u_time.value = elapsed
         bgUniforms.u_pulse.value = pulseRef.current
         ptUniforms.u_time.value = elapsed

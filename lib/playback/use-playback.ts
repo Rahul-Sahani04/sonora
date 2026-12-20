@@ -1,7 +1,7 @@
 'use client'
 
 import { isTauri } from '@tauri-apps/api/core'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   attachPlayback,
   fetchCandidates,
@@ -10,7 +10,8 @@ import {
   selectCandidate,
 } from './bridge'
 import { previewLyrics, previewSnapshot } from './preview'
-import { PlaybackClock } from './clock'
+import { activeLineIndex, PlaybackClock } from './clock'
+import { buildWordCues } from './word-cues'
 import {
   EMPTY_LYRICS,
   type LyricCandidate,
@@ -32,6 +33,37 @@ export function usePlayback() {
   const [songTimeMs, setSongTimeMs] = useState(0)
   const [candidates, setCandidates] = useState<LyricCandidate[]>([])
   const [connected, setConnected] = useState(false)
+
+  const durationMs = snapshot?.durationMs ?? 0
+  const lines = useMemo(() => {
+    if (lyrics.state !== 'unsynced' || !durationMs || !lyrics.lines.length) return lyrics.lines
+    const step = durationMs / lyrics.lines.length
+    return lyrics.lines.map((line, index) => ({ ...line, timeMs: Math.round(index * step) }))
+  }, [lyrics.lines, lyrics.state, durationMs])
+  const wordCues = useMemo(() => buildWordCues(lines, durationMs), [lines, durationMs])
+
+  // Read the clock each frame. Commit cue crossings immediately, including
+  // backwards seeks, while keeping continuous progress updates throttled.
+  useEffect(() => {
+    let frame = 0
+    let lastTime = -1
+    let lastWord = -1
+    let lastLine = -1
+    const tick = () => {
+      const time = clockRef.current!.songTimeMs()
+      const word = activeLineIndex(wordCues, time)
+      const line = activeLineIndex(lines, time)
+      if (word !== lastWord || line !== lastLine || Math.abs(time - lastTime) >= 50 || time < lastTime) {
+        lastTime = time
+        lastWord = word
+        lastLine = line
+        setSongTimeMs(time)
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => cancelAnimationFrame(frame)
+  }, [lines, wordCues, lyrics.offsetMs])
 
   useEffect(() => {
     let cancelled = false
@@ -70,21 +102,9 @@ export function usePlayback() {
       })
     }
 
-    let raf = 0
-    let lastPaint = 0
-    const tick = (now: number) => {
-      if (now - lastPaint >= 50) {
-        lastPaint = now
-        setSongTimeMs(clockRef.current!.songTimeMs())
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-
     return () => {
       cancelled = true
       detach?.()
-      cancelAnimationFrame(raf)
     }
   }, [])
 
@@ -92,9 +112,12 @@ export function usePlayback() {
     async (offsetMs: number) => {
       if (!snapshot) return
       const clamped = Math.max(-60_000, Math.min(60_000, Math.round(offsetMs)))
-      clockRef.current!.setUserOffsetMs(clamped)
-      setLyrics((previous) => ({ ...previous, offsetMs: clamped }))
       await persistOffset(snapshot.trackId, clamped)
+      const clock = clockRef.current!
+      if (clock.getSnapshot()?.trackId !== snapshot.trackId) return
+      clock.setUserOffsetMs(clamped)
+      setSongTimeMs(clock.songTimeMs())
+      setLyrics((previous) => ({ ...previous, offsetMs: clamped }))
     },
     [snapshot],
   )
@@ -130,6 +153,8 @@ export function usePlayback() {
     snapshot,
     /** Normalized lyric payload from the Rust LRCLIB client/cache. */
     lyrics,
+    lines,
+    wordCues,
     /** Throttled position for React-rendered UI. */
     songTimeMs,
     /** Use `clock.songTimeMs()` inside the WebGL rAF loop instead. */

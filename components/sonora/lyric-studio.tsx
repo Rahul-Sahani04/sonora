@@ -28,7 +28,6 @@ import {
   type StageSettings,
 } from '@/lib/playback/stage-settings'
 import {
-  buildWordCues,
   kineticTokenRotation,
   lengthTier,
   lyricContextFragment,
@@ -70,7 +69,7 @@ function prefersReducedMotion() {
 
 export function LyricStudio() {
   // Live Spotify playback + LRCLIB lyrics come from the Rust backend.
-  const { snapshot, lyrics, songTimeMs, connected, clock } = usePlayback()
+  const { snapshot, lyrics, songTimeMs, connected, clock, lines, wordCues, setOffset } = usePlayback()
   const [theme, setTheme] = useState<Theme>('constellation')
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
   const [controlsOpen, setControlsOpen] = useState(false)
@@ -124,14 +123,6 @@ export function LyricStudio() {
   const preview = lyrics.provider === 'Preview'
   const state = lyrics.state
 
-  // Unsynced plain lyrics have no timestamps; space them across the song so
-  // they still scroll. Synced lyrics keep the exact LRC/Lyricsfile timings.
-  const lines = useMemo(() => {
-    if (state !== 'unsynced' || durationMs <= 0 || lyrics.lines.length === 0) return lyrics.lines
-    const step = durationMs / lyrics.lines.length
-    return lyrics.lines.map((line, index) => ({ ...line, timeMs: Math.round(index * step) }))
-  }, [state, durationMs, lyrics.lines])
-
   const activeIndex = useMemo(() => activeLineIndex(lines, songTimeMs), [lines, songTimeMs])
 
   const activeLine = lines[activeIndex]
@@ -143,7 +134,6 @@ export function LyricStudio() {
 
   // Constellation runs on its own word queue; Messages & Kinetic also use it
   // when exact word-level sync isn't provided by the lyric source.
-  const wordCues = useMemo(() => buildWordCues(lines, durationMs), [lines, durationMs])
   const activeCueIndex = useMemo(
     () => activeLineIndex(wordCues, songTimeMs),
     [wordCues, songTimeMs],
@@ -195,10 +185,9 @@ export function LyricStudio() {
   const isInterlude = Boolean(
     snapshot?.isPlaying &&
       activeIndex >= 0 &&
-      lines[activeIndex + 1] &&
       activeLineEndMs !== undefined &&
       songTimeMs >= activeLineEndMs &&
-      nextLineTimeMs - songTimeMs > 1000,
+      nextLineTimeMs - activeLineEndMs > 1800 && songTimeMs < nextLineTimeMs,
   )
 
   // Messages theme only shows the current line at the bottom and previous lines
@@ -221,6 +210,14 @@ export function LyricStudio() {
 
   const emptyState = describeState(connected, snapshot?.status, state, lyrics.message, snapshot)
   const isPlaying = Boolean(snapshot?.isPlaying)
+  const previousStars = useMemo(() => {
+    const first = wordCues.findIndex((cue) => cue.lineIndex === activeIndex)
+    let count = 0
+    while (count < 8 && first > count && wordCues[first - count - 1].lineIndex === activeIndex - 1) {
+      count++
+    }
+    return { first, count }
+  }, [activeIndex, wordCues])
   const pulseKey = activeIndex
   const statusLabel = preview ? 'Motion preview' : !connected
     ? 'Not connected'
@@ -270,12 +267,13 @@ export function LyricStudio() {
           </div>
         </div>
 
-        <div className={`stage stage-${theme}`} data-paused={!isPlaying}>
+        <div className={`stage stage-${theme}`} data-paused={!isPlaying} data-interlude={isInterlude}>
           <StageCanvas
             theme={theme}
             accent={settings.accent}
             pulseKey={pulseKey}
             playbackClock={clock}
+            previousStarCount={activeCueIndex === previousStars.first ? previousStars.count : 0}
             cueIndex={activeCueIndex}
             cueStart={wordCues[activeCueIndex]?.timeMs ?? 0}
             cueEnd={wordCues[activeCueIndex]?.endMs ?? 0}
@@ -360,6 +358,9 @@ export function LyricStudio() {
               ))}
             </div>
             <StageControls
+              key={lyrics.trackId}
+              trackOffset={connected && hasLyrics ? lyrics.offsetMs : undefined}
+              onTrackOffset={setOffset}
               open={controlsOpen}
               onToggle={() => setControlsOpen((prev) => !prev)}
               onClose={() => setControlsOpen(false)}
@@ -623,9 +624,13 @@ const InkLyrics = memo(function InkLyrics({ line, activeWord }: {
   const start = Math.max(0, Math.floor(current / 4) * 4)
   return (
     <div className="ink-view">
-      <div className="ink-flight" aria-hidden="true">
-        <i /><i /><i />
-      </div>
+      {line && /\b(sea|ocean|river|sail|shore|tide|waves?|water)\b/i.test(line.text) ? (
+        <div className="ink-boat" aria-hidden="true" />
+      ) : (
+        <div className="ink-flight" aria-hidden="true">
+          <i /><i /><i />
+        </div>
+      )}
       {line && (
         <div className="ink-phrase" key={`${line.timeMs}-${start}`}>
           {words.slice(start, start + 4).map(({ text, index }, i) => (
@@ -653,7 +658,7 @@ const MessageThread = memo(function MessageThread({
   showAccents: boolean
 }) {
   const listRef = useRef<HTMLDivElement>(null)
-  useSlideIntoPlace(listRef, lyrics)
+  useSlideIntoPlace(listRef, lyrics, activeWord)
 
   return (
     <div className="thread-view" aria-live="off">
@@ -664,10 +669,10 @@ const MessageThread = memo(function MessageThread({
           const past = index < activeIndex
           const outgoing = index % 2 === 1
           const content = current
-            ? wholeWords(lyric).map(({ text, index: cue }, i) => (
+            ? wholeWords(lyric).filter((word) => word.index <= activeWord).map(({ text }, i) => (
                 <Fragment key={i}>
                   {i > 0 && ' '}
-                  <span className="bubble-word" data-visible={cue <= activeWord}>{text}</span>
+                  <span className="bubble-word">{text}</span>
                 </Fragment>
               ))
             : lyric.text
@@ -720,23 +725,35 @@ const MessageThread = memo(function MessageThread({
  * list back to it, then let it settle: one compositor-only animation for the
  * whole stack instead of re-layout or per-row motion.
  */
-function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>, rows: LyricLine[]) {
+function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>, rows: LyricLine[], activeWord: number) {
+  const bubbleSize = useRef<{ element: HTMLElement; width: number } | null>(null)
   const previous = useRef<Map<string, number> | null>(null)
 
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list) return
 
-    // A running slide holds a transform that would skew the measurement.
-    list.getAnimations().forEach((animation) => animation.cancel())
+    const bubble = list.querySelector<HTMLElement>('.message-current .message-bubble')
+    const previousBubble = bubbleSize.current
+    const width = bubble?.offsetWidth ?? 0
+    bubbleSize.current = bubble ? { element: bubble, width } : null
+    const reduced = prefersReducedMotion()
+    if (!reduced && bubble && previousBubble?.element === bubble && width > previousBubble.width) {
+      // Use the independent scale property so the entrance can finish during growth.
+      bubble.animate(
+        [{ scale: `${Math.max(.84, previousBubble.width / width)} 1` }, { scale: '1 1' }],
+        { duration: 155, easing: EASE_OUT },
+      )
+    }
 
+    // Measure layout positions without the running slide's visual transform.
     const measured = new Map<string, number>()
     list.querySelectorAll<HTMLElement>('[data-row-key]').forEach((row) => {
-      measured.set(row.dataset.rowKey ?? '', row.getBoundingClientRect().top)
+      measured.set(row.dataset.rowKey ?? '', row.offsetTop)
     })
     const before = previous.current
     previous.current = measured
-    if (!before || before.size === 0 || prefersReducedMotion()) return
+    if (!before || before.size === 0 || reduced) return
 
     let delta = 0
     for (const [key, top] of measured) {
@@ -748,6 +765,12 @@ function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>, rows: Lyri
     }
     if (Math.abs(delta) < 1) return
 
+    const running = list.getAnimations()
+    if (running.length) {
+      const transform = getComputedStyle(list).transform
+      if (transform !== 'none') delta += new DOMMatrixReadOnly(transform).m42
+      running.forEach((animation) => animation.cancel())
+    }
     list.animate(
       [
         { transform: `translateY(${delta}px)` },
@@ -756,7 +779,7 @@ function useSlideIntoPlace(listRef: RefObject<HTMLDivElement | null>, rows: Lyri
       ],
       { duration: 320, easing: EASE_OUT, fill: 'none' },
     )
-  }, [listRef, rows])
+  }, [listRef, rows, activeWord])
 }
 
 const KineticLyrics = memo(function KineticLyrics({
@@ -822,7 +845,7 @@ const KineticLyrics = memo(function KineticLyrics({
     activeDisplayIndex >= 0 && display[activeDisplayIndex + 1]
       ? display[activeDisplayIndex + 1].timeMs - display[activeDisplayIndex].timeMs
       : 0
-  const showInterludeSlot = gapAfterActiveMs > 2800
+  const showInterludeSlot = gapAfterActiveMs > 2800 || isInterlude
 
   // The next line starts leaning in during the last third of the current
   // one instead of popping at its timestamp; the previous line recedes.
@@ -877,7 +900,11 @@ const KineticLyrics = memo(function KineticLyrics({
               } ${future ? 'kinetic-future' : ''}`}
             >
               {active ? (
-                <span key={index} className={`kinetic-word ${isSyllableStream ? 'kinetic-word-syllables' : ''}`}>
+                <span
+                  key={index}
+                  data-composition={isSyllableStream || tokens.length > 8 ? 0 : index % 3}
+                  className={`kinetic-word ${isSyllableStream ? 'kinetic-word-syllables' : ''}`}
+                >
                   {tokens.map((token, tokenIndex) => {
                     const isCurrentWord = active && activeWord === tokenIndex
                     const isSung = active && activeWord >= 0 && tokenIndex < activeWord
@@ -940,7 +967,7 @@ const KineticLyrics = memo(function KineticLyrics({
                         <span className="kinetic-word-text" style={fillStyle}>
                           {hasEmbeddedSpaces ? token.replace(/ +$/, '\u00A0') : token}
                         </span>
-                        {sticker && <span aria-hidden="true" className="poster-sticker">{sticker}</span>}
+                        {sticker && <span aria-hidden="true" className="poster-sticker" data-side={tokenIndex % 2}>{sticker}</span>}
                         {!hasEmbeddedSpaces && tokenIndex < tokens.length - 1 ? ' ' : ''}
                       </span>
                     )

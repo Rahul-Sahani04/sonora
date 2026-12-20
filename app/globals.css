@@ -560,10 +560,9 @@ html, body { background: var(--background); overflow-x: clip; }
   transform-origin: left bottom;
 }
 
-.bubble-word[data-visible="false"] { visibility: hidden; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .bubble-word[data-visible="true"] {
+  .bubble-word {
     animation: bubble-word-in calc(165ms / var(--motion-speed, 1)) var(--ease-out) both;
   }
 }
@@ -761,9 +760,7 @@ html, body { background: var(--background); overflow-x: clip; }
   animation-duration: calc(0.36s / var(--motion-speed));
 }
 
-.bubble-word {
-  animation-duration: calc(0.34s / var(--motion-speed));
-}
+
 
 /* The current word pops in on its cue (see `@keyframes word-pop`); the
    animation starts when `.word-current` lands, so no index delay. This is
@@ -812,6 +809,8 @@ html, body { background: var(--background); overflow-x: clip; }
   bottom: calc(100% + 12px);
   z-index: 40;
   width: 276px;
+  max-height: min(68vh, 600px);
+  overflow-y: auto;
   padding: 14px;
   border: 1px solid #ffffff1f;
   border-radius: 14px;
@@ -1621,3 +1620,53 @@ html, body { background: var(--background); overflow-x: clip; }
 @media (max-width: 760px) {
   .ink-phrase { font-size: calc(8vw * var(--lyric-scale)); }
 }
+
+/* Give instrumental gaps a quiet hold across the four stages. */
+.stage :is(.messages, .kinetic-active, .ink-phrase, .constellation-camera) {
+  transition: opacity .42s var(--ease-out);
+}
+.stage[data-interlude="true"] :is(.messages, .kinetic-active, .ink-phrase, .constellation-camera) {
+  opacity: .4;
+}
+
+.kinetic-view .kinetic-word[data-composition="1"] { justify-content: flex-start; }
+.kinetic-view .kinetic-word[data-composition="2"] { justify-content: flex-end; }
+.kinetic-word[data-composition="1"] .token-keyword { font-weight: 800; font-family: var(--lyric-font); }
+.kinetic-word[data-composition="2"] .token-keyword { transform-origin: right bottom; }
+.poster-sticker[data-side="1"] { right: auto; left: -.3em; transform: rotate(-12deg); }
+
+.ink-boat {
+  position: absolute;
+  width: clamp(68px, 11%, 130px);
+  aspect-ratio: 1.2;
+  bottom: 32%;
+  right: 14%;
+  background: #080817;
+  clip-path: polygon(0 82%, 48% 82%, 48% 77%, 7% 77%, 48% 8%, 48% 0, 51% 0,
+    51% 15%, 90% 73%, 51% 77%, 51% 82%, 100% 78%, 84% 98%, 17% 98%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ink-boat { animation: sail 7s ease-in-out infinite alternate; }
+  .kinetic-view .poster-sticker { animation-delay: 45ms; }
+  .kinetic-view .token-keyword.word-current {
+    animation-name: keyword-land;
+  }
+  .ink-phrase span[data-current="true"]::before {
+    animation: paint-across calc(265ms / var(--motion-speed)) var(--ease-out) both;
+  }
+}
+@keyframes paint-across {
+  from { transform: translateX(-.12em) scaleX(.08) skewX(-12deg); }
+  70% { transform: scaleX(1.03) skewX(-4deg); }
+  to { transform: none; }
+}
+@keyframes sail {
+  from { transform: translateX(25%) rotate(-3deg); }
+  to { transform: translateX(-30%) rotate(2deg); }
+}
+@keyframes keyword-land {
+  from { opacity: .55; transform: translateY(.12em) scale(.76) rotate(-4deg); }
+  64% { opacity: 1; transform: scale(1.055) rotate(1deg); }
+  to { transform: none; }
+}
+.stage[data-paused="true"] .ink-boat { animation-play-state: paused; }

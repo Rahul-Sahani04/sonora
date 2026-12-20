@@ -1,7 +1,7 @@
 'use client'
 
 import { RotateCcw, SlidersHorizontal, X } from 'lucide-react'
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { StageAccent } from './stage-canvas'
 import {
@@ -11,6 +11,8 @@ import {
 } from '@/lib/playback/stage-settings'
 
 interface StageControlsProps {
+  trackOffset?: number
+  onTrackOffset: (offset: number) => Promise<void>
   open: boolean
   onToggle: () => void
   onClose: () => void
@@ -26,6 +28,8 @@ const FONT_OPTIONS: { id: StageFont; label: string }[] = [
 ]
 
 export const StageControls = memo(function StageControls({
+  trackOffset,
+  onTrackOffset,
   open,
   onToggle,
   onClose,
@@ -33,6 +37,20 @@ export const StageControls = memo(function StageControls({
   onChange,
   accentOptions,
 }: StageControlsProps) {
+  const [saving, setSaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const saveTrackOffset = async (offset: number) => {
+    setSaving(true)
+    setSaveFailed(false)
+    try {
+      await onTrackOffset(offset)
+    } catch {
+      setSaveFailed(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const wrapRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -204,7 +222,7 @@ export const StageControls = memo(function StageControls({
 
             <div className="controls-slider-label">
               <span className="controls-row-label">
-                <span>Lyric Sync</span>
+                <span>All songs</span>
                 <span className="controls-value">
                   {settings.syncOffsetMs > 0 ? `+${settings.syncOffsetMs}` : settings.syncOffsetMs} ms
                 </span>
@@ -257,6 +275,30 @@ export const StageControls = memo(function StageControls({
               </span>
               <span className="controls-hint">Tip: Alt + [ / ] nudges by 50 ms while a song plays.</span>
             </div>
+            {trackOffset !== undefined && (
+              <div className="controls-slider-label">
+                <span className="controls-row-label">
+                  <span>This song only</span>
+                  <span className="controls-value">{trackOffset > 0 ? '+' : ''}{trackOffset} ms</span>
+                </span>
+                <span className="controls-nudge-row" role="group" aria-label="Adjust timing for this song">
+                  {[-250, -50, 50, 250, 0].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      className="controls-nudge-btn"
+                      disabled={saving}
+                      onClick={() => void saveTrackOffset(delta ? trackOffset + delta : 0)}
+                    >
+                      {delta === 0 ? 'Reset' : delta > 0 ? `+${delta}` : delta}
+                    </button>
+                  ))}
+                </span>
+                <span className="controls-hint" role="status">
+                  {saveFailed ? 'Could not save. Try again.' : 'Adds to the global offset. Positive values show lyrics earlier.'}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="controls-section controls-toggles">

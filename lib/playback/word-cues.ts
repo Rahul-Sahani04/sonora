@@ -58,7 +58,14 @@ export interface WordCueView {
 export function wordTimingWeight(text: string): number {
   const word = text.trim()
   const chars = Array.from(word).length
-  let weight = 0.62 + chars * 0.16
+  // Approximate vowel nuclei for Latin words. Keep character weights for
+  // other scripts and count prolonged vowels separately from syllables.
+  const latin = word.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z]/gi, '')
+  const pronounced = latin.replace(/([^aeiouy])e$/i, '$1')
+  const nuclei = pronounced.match(/[aeiouy]+/gi)?.length ?? 1
+  const sustained = latin.match(/([aeiou])\1{2,}/i)?.[0].length ?? 0
+  let weight = 0.62 + chars * 0.16 + Math.max(0, nuclei - 1) * .34
+  weight += Math.min(1.2, sustained * .14)
   if (/[,;:]$/.test(word)) weight += 0.38
   else if (/[.!?…]$/.test(word)) weight += 0.85
   return weight
@@ -82,8 +89,12 @@ function breathMs(spanMs: number, isLastLine: boolean): number {
  *    instrumental outro. Stretching words over all of it makes the last
  *    line crawl; cap the sung window and let the line rest afterwards.
  */
-function sungSpanMs(spanMs: number, isLastLine: boolean): number {
+function sungSpanMs(spanMs: number, isLastLine: boolean, weight: number): number {
   if (spanMs <= 0) return 0
+  // A long line-to-line interval may contain an instrumental break. Only
+  // shorten clear outliers, allowing extra space for a sustained final note.
+  const vocalBudget = Math.max(3000, weight * 900 + 800)
+  if (spanMs > Math.max(8000, vocalBudget * 1.5)) return vocalBudget
   if (!isLastLine) return Math.max(1, spanMs - breathMs(spanMs, false))
   return Math.min(spanMs, Math.min(12000, Math.max(3000, spanMs * 0.65)))
 }
@@ -129,11 +140,12 @@ export function buildWordCues(lines: LyricLine[], durationMs: number): WordCueVi
 
     const words = line.text.split(/\s+/).filter(Boolean)
     if (words.length === 0) return
-    const singSpan = sungSpanMs(end - start, isLast)
-    const totalWeight = words.reduce((sum, word) => sum + wordTimingWeight(word), 0)
+    const weights = words.map(wordTimingWeight)
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
+    const singSpan = sungSpanMs(end - start, isLast, totalWeight)
     let cursor = start
     words.forEach((text, wordIndex) => {
-      const dur = (singSpan * wordTimingWeight(text)) / totalWeight
+      const dur = (singSpan * weights[wordIndex]) / totalWeight
       cues.push({
         key: `l${lineIndex}w${wordIndex}`,
         text,

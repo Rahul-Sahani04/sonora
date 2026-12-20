@@ -95,7 +95,7 @@ pub fn lyrics_set_offset(
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
     let clamped = offset_ms.clamp(-60_000, 60_000);
-    state.cache.set_offset(&track_id, clamped);
+    state.cache.set_offset(&track_id, clamped).map_err(|err| err.to_string())?;
     let _ = app.emit("lyrics:offset", &LyricOffsetEvent {
         track_id,
         offset_ms: clamped,
