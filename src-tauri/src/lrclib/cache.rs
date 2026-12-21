@@ -16,6 +16,10 @@ use crate::models::LyricRecord;
 struct CachedEntry {
     record: LyricRecord,
     cached_at_ms: u64,
+    #[serde(default)]
+    refresh_at_ms: u64,
+    #[serde(default)]
+    spotify_id: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -76,8 +80,36 @@ impl LyricsCache {
             CachedEntry {
                 record,
                 cached_at_ms: now_ms(),
+                refresh_at_ms: 0,
+                spotify_id: None,
             },
         );
+        let _ = self.write_disk(&data);
+    }
+
+    pub fn for_recording(&self, key: &str, spotify_id: Option<&str>) -> Option<LyricRecord> {
+        let data = self.data.read().expect("cache lock poisoned");
+        let entry = data.entries.get(key)?;
+        if let (Some(saved), Some(current)) = (entry.spotify_id.as_deref(), spotify_id) {
+            if saved != current { return None; }
+        }
+        Some(entry.record.clone())
+    }
+
+    pub fn recent_scan(&self, key: &str, spotify_id: Option<&str>) -> bool {
+        let data = self.data.read().expect("cache lock poisoned");
+        data.entries.get(key).is_some_and(|entry|
+            entry.refresh_at_ms > now_ms() && entry.spotify_id.as_deref() == spotify_id)
+    }
+
+    pub fn put_scanned(&self, key: &str, record: LyricRecord, spotify_id: Option<String>, ttl: u64) {
+        let mut data = self.data.write().expect("cache lock poisoned");
+        if data.overrides.contains_key(key) { return; }
+        let cached_at_ms = now_ms();
+        data.not_found.remove(key);
+        data.entries.insert(key.to_owned(), CachedEntry {
+            record, spotify_id, cached_at_ms, refresh_at_ms: cached_at_ms + ttl * 1000,
+        });
         let _ = self.write_disk(&data);
     }
 

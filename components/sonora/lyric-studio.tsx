@@ -1,10 +1,13 @@
 'use client'
 
-import { AudioLines } from 'lucide-react'
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Disc3, Maximize, Minimize } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { PlaybackClock } from '@/lib/playback/clock'
 import { loadEmojiIndex } from '@/lib/playback/lyric-accents'
 import { compose } from '@/lib/playback/score'
+import { gradients } from '@/lib/playback/afterglow-palette'
+import { useAfterglowColors } from './use-afterglow-colors'
+import { Afterglow } from './afterglow'
 import { MotionStage } from './motion-stage'
 import { MotionDebug } from './motion-debug'
 import {
@@ -15,6 +18,7 @@ import {
 } from '@/lib/playback/stage-settings'
 import { usePlayback } from '@/lib/playback/use-playback'
 import { StageCanvas, type StageAccent, type StageTheme } from './stage-canvas'
+import { useStageFullscreen } from './use-stage-fullscreen'
 import { StageControls } from './stage-controls'
 
 type Theme = StageTheme
@@ -31,6 +35,7 @@ const themeOptions: { id: Theme; label: string; sub: string }[] = [
   { id: 'thread', label: 'Messages', sub: '02' },
   { id: 'kinetic', label: 'Kinetic type', sub: '03' },
   { id: 'ink', label: 'Ink', sub: '04' },
+  { id: 'afterglow', label: 'Afterglow', sub: '05' },
 ]
 
 function formatTime(ms: number) {
@@ -39,14 +44,22 @@ function formatTime(ms: number) {
 }
 
 export function LyricStudio() {
-  // Live Spotify playback + LRCLIB lyrics come from the Rust backend.
+  // Live Spotify playback + ranked lyrics come from the Rust backend.
   const { snapshot, lyrics, songTimeMs, connected, clock, lines, transport, setOffset } = usePlayback()
   const [theme, setTheme] = useState<Theme>('constellation')
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
   const [controlsOpen, setControlsOpen] = useState(false)
+  const closeControls = useCallback(() => setControlsOpen(false), [])
+  const fullscreen = useStageFullscreen(closeControls)
   const [accentsReady, setAccentsReady] = useState(false)
   useEffect(() => {
     setSettings(loadStageSettings())
+    if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).has('stickers')) {
+      setTheme('kinetic')
+    }
+    if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).has('afterglow')) {
+      setTheme('afterglow')
+    }
     // The index supplies additional word matches for typography and stickers.
     void loadEmojiIndex().then((loaded) => {
       if (loaded) setAccentsReady(true)
@@ -103,6 +116,8 @@ export function LyricStudio() {
   )
   const hasLyrics = lines.length > 0 && (state === 'synced' || state === 'unsynced')
 
+  const afterglow = theme === 'afterglow'
+  const palette = useAfterglowColors(afterglow && hasSong && snapshot?.spotifyId ? snapshot.trackId : undefined, settings.afterglow)
   const emptyState = describeState(connected, snapshot?.status, state, lyrics.message, snapshot)
   const isPlaying = Boolean(snapshot?.isPlaying)
   const statusLabel = preview ? 'Motion preview' : !connected
@@ -118,45 +133,41 @@ export function LyricStudio() {
   return (
     <main
       className="sonora-shell"
+      data-fullscreen={fullscreen.active}
       data-accent={settings.accent}
       data-font={settings.font}
       data-show-grid={settings.showGrid ? 'true' : 'false'}
       style={{
         '--lyric-scale': settings.fontScale,
         '--motion-speed': settings.motionSpeed,
+        '--ink-start': palette.colors[0],
+        '--ink-end': palette.colors[1],
       } as CSSProperties}
     >
       <header className="topbar">
         <a className="brand" href="#home" aria-label="SONORA home">
           <img src="/icon.svg" width="30" height="30" alt="" />SONORA
         </a>
-        <div className="topbar-center">
-          <span className="live-dot" /> NOW PLAYING <span className="topbar-divider">/</span>{' '}
-          {(snapshot?.album ?? 'SPOTIFY').toUpperCase()}
+        <div className="now-track" title={statusLabel}>
+          {preview ? 'Preview · no audio' : hasSong && snapshot
+            ? <>{snapshot.title} <span>· {snapshot.artist}</span></>
+            : connected ? 'Waiting for Spotify' : 'Desktop app required'}
         </div>
-        <div className="library-button" aria-label="Spotify connection status">
-          <span className="avatar">S</span>
-          <span>{preview ? 'Preview · no audio' : connected ? 'Spotify · local' : 'Desktop app required'}</span>
-        </div>
+          <button type="button" className="controls-trigger stage-expand" ref={fullscreen.trigger}
+            title="Full screen (F)" aria-keyshortcuts="F" onClick={fullscreen.toggle}>
+            <Maximize size={15} aria-hidden /> Full screen
+          </button>
       </header>
 
-      <section className="studio" aria-label="SONORA lyric visualizer">
-        <div className="visualizer-topline">
-          <div>
-            <span className="eyebrow">LYRIC VISUALIZER</span>
-            <span className="topline-rule" />
-            <span className="track-index">
-              {state === 'synced' || state === 'unsynced'
-                ? (preview ? 'MOTION PREVIEW' : 'LIVE LYRICS')
-                : emptyState.title.toUpperCase()}
-            </span>
-          </div>
-        </div>
-
-        <div className={`stage stage-${theme}`} data-paused={!isPlaying}>
+      <section className="studio" aria-label="Lyric visualizer">
+        <div className={`stage stage-${theme}`} data-paused={!isPlaying}
+          ref={fullscreen.stage} tabIndex={-1}
+          onDoubleClick={fullscreen.toggle}
+          onClick={fullscreen.active ? fullscreen.revealExit : undefined}>
           <StageCanvas
             theme={theme}
             accent={settings.accent}
+            gradient={palette.colors}
             score={score}
             playbackClock={clock}
             isPlaying={isPlaying}
@@ -166,10 +177,20 @@ export function LyricStudio() {
           />
           <div className="stage-grid" aria-hidden="true" />
           {hasSong && hasLyrics ? (
-            <MotionStage key={lyrics.trackId + theme} score={score} track={lyrics.trackId}
+            theme === 'afterglow'
+              ? <Afterglow key={lyrics.trackId} score={score} clock={clock} settings={settings} />
+              : <MotionStage key={lyrics.trackId + theme} score={score} track={lyrics.trackId}
               clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
           ) : (
             <StageMessage title={emptyState.title} detail={emptyState.detail} />
+          )}
+          {fullscreen.active && (
+            <button type="button" className="stage-collapse" data-visible={fullscreen.showExit}
+              aria-label="Exit full screen" title="Exit full screen (Esc)" aria-keyshortcuts="Escape F"
+              onClick={event => { event.stopPropagation(); void fullscreen.toggle() }}
+              onDoubleClick={event => event.stopPropagation()}>
+              <Minimize size={19} aria-hidden />
+            </button>
           )}
         </div>
 
@@ -178,7 +199,6 @@ export function LyricStudio() {
             playing={isPlaying} duration={durationMs} transport={transport} />
         )}
         <div className="mode-bar">
-          <div className="mode-label">EXPERIENCE</div>
           <div className="mode-options" role="tablist" aria-label="Lyric visualization style">
             {themeOptions.map((option) => (
               <button
@@ -194,7 +214,23 @@ export function LyricStudio() {
             ))}
           </div>
           <div className="mode-tools">
-            <div className="accent-swatches" role="group" aria-label="Stage glow color">
+            {afterglow ? (
+              <div className="accent-swatches" role="group" aria-label="Afterglow gradient">
+                <button type="button" className="cover-color" aria-label="Use album colors"
+                  title={palette.fromCover ? 'Using album colors' : 'Use album colors when available'}
+                  aria-pressed={!settings.afterglow}
+                  onClick={() => updateSettings({ ...settings, afterglow: null })}>
+                  <Disc3 size={16} /> Auto
+                </button>
+                {gradients.map(({ colors, name }) => (
+                  <button key={name} type="button" className="accent-swatch gradient-swatch"
+                    title={name} aria-label={name + ' gradient'}
+                    style={{ '--swatch-color': `linear-gradient(125deg, ${colors.join(',')})` } as CSSProperties}
+                    aria-pressed={settings.afterglow?.[0] === colors[0] && settings.afterglow[1] === colors[1]}
+                    onClick={() => updateSettings({ ...settings, afterglow: colors })} />
+                ))}
+              </div>
+            ) : <div className="accent-swatches" role="group" aria-label="Stage glow color">
               {ACCENT_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
@@ -206,8 +242,9 @@ export function LyricStudio() {
                   onClick={() => updateSettings({ ...settings, accent: opt.id })}
                 />
               ))}
-            </div>
+            </div>}
             <StageControls
+              palette={afterglow ? palette : undefined}
               key={lyrics.trackId}
               trackOffset={connected && hasLyrics ? lyrics.offsetMs : undefined}
               onTrackOffset={setOffset}
@@ -218,7 +255,7 @@ export function LyricStudio() {
               onChange={updateSettings}
               accentOptions={ACCENT_OPTIONS}
             />
-            <div className="mode-hint"><AudioLines size={14} /> {preview ? 'PREVIEW' : 'SYNCED TO SPOTIFY'}</div>
+
           </div>
         </div>
       </section>
@@ -265,10 +302,6 @@ export function LyricStudio() {
       </section>
       ) : null}
 
-      <footer className="footer">
-        <span>MADE FOR THE MOMENT BETWEEN NOTES</span>
-        <span>SONORA <i>•</i> LYRICS BY LRCLIB</span>
-      </footer>
     </main>
   )
 }
@@ -329,7 +362,7 @@ function describeState(
     case 'instrumental':
       return { title: 'Instrumental', detail: `${track} has no lyrics.` }
     case 'not_found':
-      return { title: 'No lyrics found', detail: `${track} isn't in LRCLIB yet.` }
+      return { title: 'No lyrics found', detail: `No provider matched ${track}.` }
     case 'offline':
       return { title: 'Offline', detail: 'Lyrics will appear when the network is back.' }
     case 'error':

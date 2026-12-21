@@ -9,14 +9,6 @@ use crate::lrclib::{self, matching};
 use crate::models::{AppState, LyricCandidate, LyricPayload, PlaybackSnapshot};
 use crate::playback;
 
-pub async fn resolve_lyrics(
-    state: &Arc<AppState>,
-    snapshot: &PlaybackSnapshot,
-    allow_network: bool,
-) -> LyricPayload {
-    lrclib::resolve(&state.cache, &state.lrclib, &state.liriqo, snapshot, allow_network).await
-}
-
 #[tauri::command]
 pub fn playback_current(state: State<'_, Arc<AppState>>) -> Option<PlaybackSnapshot> {
     state.playback.current()
@@ -42,7 +34,7 @@ pub async fn lyrics_for_snapshot(
     snapshot: PlaybackSnapshot,
     state: State<'_, Arc<AppState>>,
 ) -> Result<LyricPayload, String> {
-    Ok(resolve_lyrics(&state, &snapshot, true).await)
+    Ok(lrclib::resolve(&state, &snapshot, |_| {}).await)
 }
 
 #[tauri::command]
@@ -77,8 +69,8 @@ pub async fn lyrics_select_candidate(
         .get_by_id(record_id)
         .await
         .map_err(|err| err.to_string())?;
-    state.cache.put(&track_id, record.clone());
     state.cache.set_override(&track_id, record_id);
+    state.cache.put(&track_id, record.clone());
 
     let payload = lrclib::payload_from(&track_id, &record, &state.cache, "manual");
     if state.playback.store_lyrics(&payload) {
@@ -122,4 +114,20 @@ pub fn lyrics_clear_cache(state: State<'_, Arc<AppState>>) -> Result<(), String>
 struct LyricOffsetEvent {
     track_id: String,
     offset_ms: i64,
+}
+
+/// The webview receives only the current Spotify cover, never a general URL proxy.
+#[tauri::command]
+pub async fn current_cover(state: State<'_, Arc<AppState>>, track_id: String) -> Result<tauri::ipc::Response, ()> {
+    let track = state.playback.current().filter(|t| t.track_id == track_id).ok_or(())?;
+    let id = track.spotify_id.as_deref().ok_or(())?;
+    let url = crate::adapter::macos::cover_url(id).await.ok_or(())?;
+    let mut response = state.timed_http.get(url).send().await.map_err(|_| ())?
+        .error_for_status().map_err(|_| ())?;
+    let mut image = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+        if image.len() + chunk.len() > 5_000_000 { return Err(()); }
+        image.extend_from_slice(&chunk);
+    }
+    Ok(tauri::ipc::Response::new(image))
 }

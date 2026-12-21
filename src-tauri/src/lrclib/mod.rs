@@ -13,12 +13,12 @@ use std::time::Duration;
 pub use client::{LrclibClient, LrclibConfig, LrclibError};
 
 use crate::models::{
-    LyricCandidate, LyricPayload, LyricRecord, LyricStateKind, PlaybackSnapshot,
+    LyricCandidate, LyricPayload, LyricRecord, LyricStateKind,
 };
 
 /// SONORA identifies itself on every request. No `Lrclib-Api-Key` is ever
 /// embedded in a desktop client; `Lrclib-App-Id` is public when configured.
-pub const DEFAULT_USER_AGENT: &str = "SONORA v0.1.0 (https://github.com/Rahul-Sahani04)";
+pub const DEFAULT_USER_AGENT: &str = concat!("SONORA v", env!("CARGO_PKG_VERSION"), " (https://github.com/Rahul-Sahani04)");
 pub const DEFAULT_BASE_URL: &str = "https://lrclib.net";
 
 #[derive(Debug, Clone)]
@@ -45,126 +45,8 @@ impl Default for Config {
     }
 }
 
-/// Cache first, then LiriQo (for word/syllable sync), then LRCLIB `/api/get` + search.
-pub async fn resolve(
-    cache: &cache::LyricsCache,
-    client: &LrclibClient,
-    liriqo: &crate::liriqo::LiriqoClient,
-    snapshot: &PlaybackSnapshot,
-    allow_network: bool,
-) -> LyricPayload {
-    let track_id = &snapshot.track_id;
-
-    // Manual override always wins, and can be served from cache offline.
-    if let Some(id) = cache.get_override(track_id) {
-        if let Some(record) = cache.get_by_id(id) {
-            return payload_from(track_id, &record, cache, "manual");
-        }
-        if allow_network {
-            return match client.get_by_id(id).await {
-                Ok(record) => {
-                    cache.put(track_id, record.clone());
-                    payload_from(track_id, &record, cache, "manual")
-                }
-                Err(err) => error_payload(track_id, &err),
-            };
-        }
-        return LyricPayload::for_state(track_id, LyricStateKind::Offline, None);
-    }
-
-    // 1. Local cache hit: instant, no network.
-    if let Some(record) = cache.get(track_id) {
-        return payload_from(track_id, &record, cache, "cache");
-    }
-
-    if !allow_network {
-        return LyricPayload::for_state(track_id, LyricStateKind::Offline, None);
-    }
-
-    // Recent 404s are cached so the same missing track is not re-queried every
-    // poll tick. Ten minutes is long enough to be useful, short enough to recover.
-    if cache.is_recent_not_found(track_id, 10 * 60 * 1000) {
-        return LyricPayload::for_state(
-            track_id,
-            LyricStateKind::NotFound,
-            Some("Cached miss: no lyrics found on LRCLIB".to_string()),
-        );
-    }
-
-    let duration_secs = duration_secs(snapshot.duration_ms);
-    let album = snapshot.album.as_deref().filter(|a| !a.is_empty());
-
-    // 2. Try LiriQo first for native word/syllable-level sync across 8 providers.
-    let mut liriqo_plain_fallback: Option<LyricRecord> = None;
-    if let Ok(Some(record)) = liriqo
-        .get_lyrics(&snapshot.title, &snapshot.artist, album, duration_secs)
-        .await
-    {
-        if record.has_word_sync || record.liriqo_lines.is_some() || record.synced_lyrics.is_some() {
-            cache.put(track_id, record.clone());
-            return payload_from(track_id, &record, cache, "liriqo");
-        }
-        liriqo_plain_fallback = Some(record);
-    }
-
-    // 3. Exact LRCLIB signature lookup.
-    match client
-        .get_by_signature(&snapshot.title, &snapshot.artist, album, duration_secs)
-        .await
-    {
-        Ok(record) => {
-            cache.put(track_id, record.clone());
-            return payload_from(track_id, &record, cache, "api:get");
-        }
-        Err(LrclibError::NotFound) => { /* fall through to search */ }
-        Err(err) => return error_payload(track_id, &err),
-    }
-
-    // 3. Search fallback for feat./remaster/punctuation mismatches.
-    let candidates = match client
-        .search_v2(&snapshot.title, &snapshot.artist, album)
-        .await
-    {
-        Ok(list) => list,
-        Err(LrclibError::NotFound) => Vec::new(),
-        Err(err) => return error_payload(track_id, &err),
-    };
-    let ranked = matching::rank(
-        &snapshot.title,
-        &snapshot.artist,
-        album,
-        snapshot.duration_ms,
-        candidates,
-    );
-
-    let best = ranked.into_iter().find(|candidate| {
-        candidate.score >= matching::MIN_ACCEPT_SCORE && !candidate.instrumental
-    });
-
-    if let Some(best) = best {
-        return match client.get_by_id(best.id).await {
-            Ok(record) => {
-                cache.put(track_id, record.clone());
-                payload_from(track_id, &record, cache, "api:search")
-            }
-            Err(err) => error_payload(track_id, &err),
-        };
-    }
-
-    if let Some(record) = liriqo_plain_fallback {
-        cache.put(track_id, record.clone());
-        return payload_from(track_id, &record, cache, "liriqo");
-    }
-
-    // A deliberately cached miss avoids hammering LRCLIB for the same missing
-    // track every few seconds.
-    cache.mark_not_found(track_id);
-    LyricPayload::for_state(
-        track_id,
-        LyricStateKind::NotFound,
-        Some("No matching lyrics found on LRCLIB".to_string()),
-    )
-}
+mod resolver;
+pub use resolver::resolve;
 
 /// LRCLIB validates duration as `1..=3600` seconds. `None` omits the param.
 pub fn duration_secs(duration_ms: u64) -> Option<u32> {
@@ -182,19 +64,19 @@ pub fn payload_from(
     LyricPayload {
         track_id: track_id.to_string(),
         state,
-        record_id: Some(record.id),
+        record_id: (record.id != 0).then_some(record.id),
         title: Some(record.track_name.clone()),
         artist: Some(record.artist_name.clone()),
         album: record.album_name.clone(),
         duration_ms: Some((record.duration * 1000.0).round() as u64),
         instrumental: record.instrumental,
-        has_word_sync: record.has_word_sync,
+        has_word_sync: lines.iter().any(|line| line.words.as_ref().is_some_and(|w| !w.is_empty())),
         lines,
         plain_lyrics: record.plain_lyrics.clone(),
         synced_lyrics: record.synced_lyrics.clone(),
         offset_ms: cache.get_offset(track_id),
         source: source.to_string(),
-        provider: record.provider.clone().or_else(|| Some("LRCLIB".to_string())),
+        provider: record.provider.clone().or_else(|| Some(if record.id == 0 { "LiriQo" } else { "LRCLIB" }.to_string())),
         message: None,
     }
 }

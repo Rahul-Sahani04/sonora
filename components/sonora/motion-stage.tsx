@@ -1,9 +1,10 @@
 'use client'
 
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import { camera, ease, handoff, point, ramp, smooth, type Phrase, type Score, type Token } from '@/lib/playback/score'
-import { detectLocationPlace, emojiSeedFor, kineticStickers, wordEmoji } from '@/lib/playback/lyric-accents'
+import { detectLocationPlace } from '@/lib/playback/lyric-accents'
+import { planAccents, stickerPose } from '@/lib/playback/stickers'
 import type { StageSettings } from '@/lib/playback/stage-settings'
 import type { StageTheme } from './stage-canvas'
 
@@ -43,15 +44,14 @@ function Star({ word }: { word: Token }) {
   </>
 }
 
-function phraseView(phrase: Phrase, i: number, { theme, settings, track }: Props) {
+function phraseView(phrase: Phrase, i: number, { theme, settings }: Props,
+  picks?: ReturnType<typeof planAccents>[number]) {
   const { words, text, hero, right } = phrase
   const chat = theme === 'thread'
   const ink = theme === 'ink'
   const place = chat && settings.showAccents && detectLocationPlace(text)
-  const reaction = chat && settings.showAccents && words.map(w => wordEmoji(w.text)).find(Boolean)
-  const stickers = settings.showAccents && !chat && !ink
-    ? kineticStickers(words, emojiSeedFor(track, 0, i, 0)) : null
-  const sticker = stickers?.keys().next().value
+  const reaction = chat ? picks?.values().next().value : undefined
+  const stickers = chat ? undefined : picks
   const subject = words.find(w => w.index === hero)!
   const layout = ink ? 'verse' : chat ? 'reply' : 'print'
   const size = Math.min(12, 92 / Math.max(subject.text.length, text.length * .36))
@@ -59,15 +59,27 @@ function phraseView(phrase: Phrase, i: number, { theme, settings, track }: Props
     style={chat ? undefined : { fontSize: `calc(min(${size}cqw, ${ink ? 8 : 16}cqh) * var(--lyric-scale))` }}>
     {place && <div className="location-map" aria-hidden><div className="map-water" /><div className="map-pin">•</div></div>}
     <div className="typeset">
-      {words.map(w => <span className="mask-word" key={w.key} data-hero={w.index === hero}>
-        <span className="glyph">{w.text}
-          {settings.kineticFill && theme === 'kinetic' && <span aria-hidden className="wash">{w.text}</span>}
-          {sticker === w.index && <sup aria-hidden>{stickers?.get(sticker)}</sup>}
+      {words.map((w, j) => {
+        const sticker = stickers?.get(w.index)
+        const next = words[j + 1]
+        return <span className="mask-word" key={w.key} data-hero={w.index === hero}>
+          {sticker && <span className="sticker" aria-hidden data-asset={sticker.asset}
+            data-at={w.timeMs} data-seed={sticker.seed} data-next={next?.timeMs}>
+            {sticker.asset ? <img src={`/stickers/${sticker.asset}.webp`} alt="" width={256} height={256} />
+              : <span className="native-sticker">{sticker.emoji}</span>}
+            {sticker.asset === 'wilted_flower' && <i />}
+          </span>}
+          <span className="glyph-window"><span className="glyph">{w.text}
+            {settings.kineticFill && theme === 'kinetic' && <span aria-hidden className="wash">{w.text}</span>}
+          </span></span>
         </span>
-      </span>)}
+      })}
     </div>
     {place && <small>{place}</small>}
-    {reaction && <b aria-hidden>{reaction}</b>}
+    {reaction && <span className="tapback" aria-hidden>
+      {reaction.asset ? <img src={`/stickers/${reaction.asset}.webp`} alt="" width={40} height={40} />
+        : <span>{reaction.emoji}</span>}
+    </span>}
   </div>
 }
 
@@ -107,7 +119,12 @@ function phrasePainter(root: HTMLElement, props: Props, start: number) {
     const i = start + n
     const glyphs = Array.from(el.querySelectorAll<HTMLElement>('.glyph')).map(glyph =>
       ({ glyph, wash: glyph.querySelector<HTMLElement>('.wash') }))
-    return { el, i, phrase: phrases[i], glyphs, reaction: el.querySelector('b'), height: 0 }
+    const accents = Array.from(el.querySelectorAll<HTMLElement>('.sticker'), sticker => ({
+      el: sticker, asset: sticker.dataset.asset ?? 'native', at: Number(sticker.dataset.at),
+      next: Number(sticker.dataset.next ?? Infinity), seed: Number(sticker.dataset.seed),
+      petal: sticker.querySelector('i'),
+    }))
+    return { el, i, phrase: phrases[i], glyphs, accents, reaction: el.querySelector<HTMLElement>('.tapback'), height: 0 }
   })
   const figure = root.querySelector<HTMLElement>('.ink-flight,.ink-boat')
   const measure = () => {
@@ -118,7 +135,7 @@ function phrasePainter(root: HTMLElement, props: Props, start: number) {
     const active = activeLineIndex(phrases, t)
     if (figure) figure.style.transform = reduced ? '' : `translate(${12 * Math.sin(t / 7600)}%,${6 * Math.cos(t / 2900)}%)`
     for (let n = rows.length - 1; n >= 0; n--) {
-      const { i, phrase, glyphs, el, height, reaction } = rows[n]
+      const { i, phrase, glyphs, el, height, reaction, accents } = rows[n]
       const next = phrases[i + 1]
       const enter = reduced ? Number(i <= active) : handoff(phrases, i, t, speed)
       const exit = !next ? 0 : reduced ? Number(i < active) : handoff(phrases, i + 1, t, speed)
@@ -131,13 +148,33 @@ function phrasePainter(root: HTMLElement, props: Props, start: number) {
         paint(el, appear * Math.max(0, 1 - history ** 1.6) * (1 - .18 * exit) * (rest + (1 - rest) * exit),
           `translate(${side * 24 * (1 - appear)}px,${-lift + 26 * (1 - appear)}px) scale(${spring})`)
         lift += height * enter
-        if (reaction) reaction.style.opacity = String(exit)
+        if (reaction) {
+          const last = phrase.words.at(-1)!
+          const at = Math.min(last.timeMs + 180, last.endMs, next?.timeMs ?? Infinity)
+          const p = reduced ? Number(t >= at) : ramp(t, at, 420 / speed)
+          const pop = 1 - (1 - p) ** 3 * Math.cos(p * Math.PI * 2.5)
+          paint(reaction, Math.min(1, p * 5), `scale(${pop}) rotate(${side * 16 * (1 - pop)}deg)`)
+        }
       } else {
         const travel = 1 - enter - exit
         const scale = ink ? 1 : 1 - .22 * (1 - enter) - .53 * exit
         const tilt = ink || reduced ? 0 : (i % 3 - 1) * (1.6 + 6 * travel)
         paint(el, Math.min(1, enter * 2.8) * (1 - exit ** 1.6) * rest,
           `translate(${ink ? 0 : travel * side * 9}%, ${travel * (ink ? 72 : 41)}%) rotate(${tilt}deg) scale(${scale})`)
+      }
+      for (const accent of accents) {
+        const elapsed = (t - accent.at) * speed
+        const pose = stickerPose(accent.asset, elapsed, exit, reduced, accent.seed)
+        const release = reduced ? Number(t >= accent.next)
+          : smooth(ramp(t, Math.max(accent.next, accent.at + 260), 410 / speed))
+        const drift = accent.seed % 2 ? 22 : -22
+        paint(accent.el, pose.alpha * (1 - release),
+          `translate(${drift * release}%, ${-40 * release}%) ${pose.transform}`)
+        if (accent.petal) {
+          const fall = ramp(elapsed, 340, 820)
+          paint(accent.petal, reduced ? 0 : Math.sin(fall * Math.PI),
+            `translate(${130 * Math.sin(fall * Math.PI) + 250 * fall}%,${570 * fall ** 2}%) rotate(${fall * 180}deg)`)
+        }
       }
       glyphs.forEach(({ glyph, wash }, j) => {
         const word = phrase.words[j]
@@ -158,6 +195,10 @@ export const MotionStage = memo(function MotionStage(props: Props) {
   const { score, clock, theme, settings } = props
   const root = useRef<HTMLDivElement>(null)
   const stars = theme === 'constellation'
+  const accents = useMemo(() => {
+    if (!settings.showAccents || (theme !== 'kinetic' && theme !== 'thread')) return []
+    return planAccents(score.phrases, props.track, theme === 'thread')
+  }, [score, props.track, props.accentsReady, settings.showAccents, theme])
   const list = stars ? score.tokens : score.phrases
   const [center, setCenter] = useState(() => activeLineIndex(list, clock.songTimeMs()))
   const index = Math.min(center, list.length - 1)
@@ -196,6 +237,6 @@ export const MotionStage = memo(function MotionStage(props: Props) {
   return <div className="score" ref={root} aria-live="off">
     {theme === 'ink' && (water ? <div className="ink-boat" /> : <div className="ink-flight"><i /><i /><i /></div>)}
     {stars ? score.tokens.slice(start, end).map(word => <Star key={word.key} word={word} />)
-      : score.phrases.slice(start, end).map((phrase, n) => phraseView(phrase, start + n, props))}
+      : score.phrases.slice(start, end).map((phrase, n) => phraseView(phrase, start + n, props, accents[start + n]))}
   </div>
 })

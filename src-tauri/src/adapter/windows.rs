@@ -46,6 +46,7 @@ async fn sample_inner() -> WinResult<AdapterSample> {
 
     Ok(AdapterSample {
         found: true,
+        spotify_id: None,
         title,
         artist,
         album,

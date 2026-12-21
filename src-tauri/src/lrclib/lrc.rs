@@ -1,5 +1,5 @@
-//! LRC and Lyricsfile parsing. Word-level cues are only ever taken from a
-//! Lyricsfile with `hasWordSync`; line-level `syncedLyrics` never gains words.
+//! LRC, enhanced LRC and Lyricsfile parsing. Only explicit timestamps
+//! become native cues. Ordinary line-level records stay line-synced.
 
 use serde_yaml::Value;
 
@@ -29,17 +29,48 @@ pub fn parse_lrc(text: &str) -> Vec<LyricLine> {
         if content.is_empty() {
             continue;
         }
+        let (text, words) = enhanced(content);
+        let origin = timestamps[0];
         for time_ms in timestamps {
-            lines.push(LyricLine {
-                time_ms,
-                text: content.to_string(),
-                words: None,
-            });
+            let mut shifted = words.clone();
+            for word in shifted.iter_mut().flatten() {
+                let shift = |ms: u64| ms.saturating_add(time_ms).saturating_sub(origin);
+                word.start_ms = shift(word.start_ms);
+                word.end_ms = word.end_ms.map(shift);
+            }
+            lines.push(LyricLine { time_ms, text: text.clone(), words: shifted });
         }
     }
 
     lines.sort_by_key(|line| line.time_ms);
     lines
+}
+
+fn enhanced(content: &str) -> (String, Option<Vec<WordCue>>) {
+    let mut rest = content;
+    let mut text = String::new();
+    let mut words = Vec::new();
+    let mut start = None;
+    loop {
+        let tag = rest.split_once('<').and_then(|(before, tail)| {
+            let (time, after) = tail.split_once('>')?;
+            Some((before, parse_timestamp(time)?, after))
+        });
+        let part = tag.map_or(rest, |(before, _, _)| before);
+        text.push_str(part);
+        if let Some(start_ms) = start {
+            if !part.trim().is_empty() {
+                words.push(WordCue {
+                    text: part.to_string(), start_ms,
+                    end_ms: tag.map(|(_, ms, _)| ms).filter(|ms| *ms > start_ms),
+                });
+            }
+        }
+        let Some((_, time, after)) = tag else { break; };
+        rest = after;
+        start = Some(time);
+    }
+    (text.trim().into(), (!words.is_empty()).then_some(words))
 }
 
 /// Parse an LRC timestamp tag `[mm:ss.xx]` (the brackets are already removed).
@@ -74,39 +105,31 @@ pub fn parse_lyricsfile(yaml: &str, has_word_sync: bool) -> Vec<LyricLine> {
 
     let mut lines = Vec::new();
     for item in sequence {
-        let time_ms = item
-            .get("time")
-            .or_else(|| item.get("startTime"))
-            .and_then(value_to_ms)
-            .unwrap_or(0);
-
-        let words: Vec<WordCue> = item
+        let mut words: Vec<WordCue> = item
             .get("words")
             .and_then(|v| v.as_sequence())
             .map(|seq| {
                 seq.iter()
                     .filter_map(|word| {
                         let text = word.get("text").and_then(Value::as_str)?.to_string();
-                        let start_ms = word
-                            .get("time")
-                            .or_else(|| word.get("startTime"))
-                            .and_then(value_to_ms)
-                            .unwrap_or(time_ms);
-                        let end_ms = word
-                            .get("endTime")
-                            .or_else(|| word.get("end"))
-                            .and_then(value_to_ms)
-                            .or_else(|| {
-                                word.get("duration")
-                                    .and_then(value_to_ms)
-                                    .map(|duration| start_ms + duration)
-                            });
+                        let start_ms = start_time(word)?;
+                        let end_ms = end_time(word, start_ms);
                         Some(WordCue { text, start_ms, end_ms })
                     })
                     .collect()
             })
             .unwrap_or_default();
 
+        words.sort_by_key(|word| word.start_ms);
+        let Some(time_ms) = start_time(item).or_else(|| words.first().map(|w| w.start_ms)) else {
+            // Untimed text must not mask a usable syncedLyrics fallback.
+            continue;
+        };
+        if let Some(last) = words.last_mut() {
+            if last.end_ms.is_none() {
+                last.end_ms = end_time(item, time_ms).filter(|end| *end > last.start_ms);
+            }
+        }
         let text = item
             .get("text")
             .and_then(Value::as_str)
@@ -129,15 +152,28 @@ pub fn parse_lyricsfile(yaml: &str, has_word_sync: bool) -> Vec<LyricLine> {
             words: (!words.is_empty()).then_some(words),
         });
     }
+    lines.sort_by_key(|line| line.time_ms);
     lines
 }
 
+fn timestamp_field(value: &Value, names: &[&str]) -> Option<u64> {
+    names.iter().find_map(|key| value.get(*key).and_then(value_to_ms))
+}
+
+fn start_time(value: &Value) -> Option<u64> {
+    timestamp_field(value, &["start_ms", "startMs", "time", "startTime"])
+}
+
+fn end_time(value: &Value, start: u64) -> Option<u64> {
+    timestamp_field(value, &["end_ms", "endMs", "endTime", "end"])
+        .or_else(|| timestamp_field(value, &["duration_ms", "durationMs", "duration"])
+            .and_then(|duration| start.checked_add(duration)))
+        .filter(|end| *end > start)
+}
+
 fn value_to_ms(value: &Value) -> Option<u64> {
-    match value {
-        Value::Number(number) => number.as_u64().or_else(|| number.as_f64().map(|n| n as u64)),
-        Value::String(text) => text.trim().parse::<f64>().ok().map(|n| n.max(0.0) as u64),
-        _ => None,
-    }
+    let ms = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())?;
+    (0.0..=86_400_000.0).contains(&ms).then(|| ms.round() as u64)
 }
 
 /// Choose the best available representation and normalize the UI state.
@@ -156,7 +192,7 @@ pub fn build_lines(record: &LyricRecord) -> (LyricStateKind, Vec<LyricLine>) {
         .map(|yaml| parse_lyricsfile(yaml, record.has_word_sync))
         .unwrap_or_default();
 
-    if lines.is_empty() {
+    if lines.is_empty() || (lines.len() > 1 && lines.first().map(|l| l.time_ms) == lines.last().map(|l| l.time_ms)) {
         lines = record
             .synced_lyrics
             .as_deref()
@@ -225,6 +261,30 @@ mod tests {
         assert_eq!(words[0].end_ms, Some(1400));
         assert_eq!(words[1].end_ms, None);
         assert!(parse_lyricsfile(yaml, false).is_empty());
+    }
+
+    #[test]
+    fn reads_lrclib_millisecond_fields_and_skips_untimed_rows() {
+        let yaml = r#"version: '1.0'
+lines:
+- text: Untimed
+- text: First cue
+  start_ms: 8170
+  end_ms: 12584
+  words:
+  - {text: First, start_ms: 8170, end_ms: 9100}
+  - {text: cue, start_ms: 10507}
+- text: Second
+  words:
+  - {text: Second, start_ms: 12600, duration_ms: 330}"#;
+        let lines = parse_lyricsfile(yaml, true);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].time_ms, 8170);
+        let words = lines[0].words.as_ref().unwrap();
+        assert_eq!(words[0].end_ms, Some(9100));
+        assert_eq!((words[1].start_ms, words[1].end_ms), (10507, Some(12584)));
+        assert_eq!(lines[1].time_ms, 12600);
+        assert_eq!(lines[1].words.as_ref().unwrap()[0].end_ms, Some(12930));
     }
 
     #[test]

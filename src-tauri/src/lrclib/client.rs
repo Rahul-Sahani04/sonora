@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn config_uses_identified_user_agent() {
         let config = LrclibConfig::default();
-        assert!(config.user_agent.starts_with("SONORA v0.1.0"));
+        assert!(config.user_agent.starts_with(concat!("SONORA v", env!("CARGO_PKG_VERSION"))));
         assert_eq!(config.base_url, "https://lrclib.net");
         assert!(config.request_spacing >= Duration::from_millis(200));
         assert!(config.request_spacing <= Duration::from_millis(500));

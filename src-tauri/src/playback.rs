@@ -107,6 +107,7 @@ mod tests {
 
     fn snap(track: &str, pos: u64, playing: bool, status: PlaybackStatus, at: u64) -> PlaybackSnapshot {
         PlaybackSnapshot {
+            spotify_id: None,
             track_id: crate::normalization::compute_track_id(track, "Mira Sol", 194_000),
             title: track.to_string(),
             artist: "Mira Sol".to_string(),

@@ -1,8 +1,11 @@
 import type { StageAccent } from '@/components/sonora/stage-canvas'
 
+import type { Palette } from './afterglow-palette'
+
 export type StageFont = 'sans' | 'editorial' | 'mono'
 
 export interface StageSettings {
+  afterglow: Palette | null // null follows the current album art
   accent: StageAccent
   edgeGlow: number       // 0.0 – 1.5
   particles: number      // 0.0 – 1.5
@@ -17,6 +20,7 @@ export interface StageSettings {
 }
 
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
+  afterglow: null,
   accent: 'amber',
   edgeGlow: 1.0,
   particles: 1.0,
@@ -41,6 +45,8 @@ export function loadStageSettings(): StageSettings {
     return {
       ...DEFAULT_STAGE_SETTINGS,
       ...parsed,
+      afterglow: Array.isArray(parsed.afterglow) && parsed.afterglow.length === 2 &&
+        parsed.afterglow.every(c => /^#[a-f0-9]{6}$/i.test(c)) ? parsed.afterglow : null,
       edgeGlow: clamp(parsed.edgeGlow ?? DEFAULT_STAGE_SETTINGS.edgeGlow, 0, 1.5),
       particles: clamp(parsed.particles ?? DEFAULT_STAGE_SETTINGS.particles, 0, 1.5),
       fontScale: clamp(parsed.fontScale ?? DEFAULT_STAGE_SETTINGS.fontScale, 0.85, 1.25),

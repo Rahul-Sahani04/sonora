@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Core Tauri events and commands used by the SONORA frontend.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen"]
 }

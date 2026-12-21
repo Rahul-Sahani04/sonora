@@ -13,6 +13,7 @@ pub mod lrclib;
 pub mod models;
 pub mod normalization;
 pub mod playback;
+mod timed;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,13 +79,22 @@ async fn spawn_playback_loop(app: tauri::AppHandle, state: Arc<AppState>) {
             let state = Arc::clone(&state);
             lookup = Some(tokio::spawn(async move {
                 loop {
-                    let payload = commands::resolve_lyrics(&state, &snapshot, true).await;
+                    let payload = lrclib::resolve(&state, &snapshot, |early| {
+                        if state.playback.store_lyrics(early) {
+                            let _ = app.emit("lyrics:update", early);
+                        }
+                    }).await;
+                    let usable = matches!(payload.state, LyricStateKind::Synced
+                        | LyricStateKind::Unsynced | LyricStateKind::Instrumental);
+                    if usable && state.playback.current_lyrics().as_ref() == Some(&payload) {
+                        return;
+                    }
                     if !state.playback.store_lyrics(&payload) {
                         return;
                     }
                     let _ = app.emit("lyrics:update", &payload);
                     let retry_secs = match payload.state {
-                        LyricStateKind::Offline | LyricStateKind::Error => 10,
+                        LyricStateKind::Offline | LyricStateKind::Error => 60,
                         LyricStateKind::NotFound => 600,
                         _ => return,
                     };
@@ -116,6 +126,10 @@ pub fn run() {
             let state = Arc::new(AppState {
                 playback,
                 lrclib: client,
+                timed_http: reqwest::Client::builder()
+                    .user_agent(lrclib::DEFAULT_USER_AGENT)
+                    .timeout(Duration::from_secs(6))
+                    .build()?,
                 liriqo,
                 cache,
             });
@@ -126,6 +140,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::playback_current,
+            commands::current_cover,
             commands::lyrics_current,
             commands::playback_clock_anchor,
             commands::lyrics_for_snapshot,

@@ -248,7 +248,30 @@ fn record_from_response(
         return None;
     }
 
-    let track = resp.primary.or_else(|| resp.tracks.into_iter().next())?;
+    // The designated primary can be plain while an alternate has native timing.
+    let metadata = resp.metadata.as_ref();
+    resp.primary.into_iter().chain(resp.tracks)
+        .filter_map(|track| {
+            let record = normalize_track(track, metadata, fallback_title, fallback_artist,
+                fallback_album, fallback_duration_secs)?;
+            let (status, lines) = crate::lrclib::lrc::build_lines(&record);
+            let timed = lines.iter().filter(|line| line.words.is_some()).count();
+            let rank = (status == crate::models::LyricStateKind::Synced,
+                timed * 100 / lines.len().max(1), lines.len());
+            Some((rank, record))
+        })
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, record)| record)
+}
+
+fn normalize_track(
+    track: LiriqoTrack,
+    metadata: Option<&LiriqoMetadata>,
+    fallback_title: &str,
+    fallback_artist: &str,
+    fallback_album: Option<&str>,
+    fallback_duration_secs: Option<u32>,
+) -> Option<LyricRecord> {
     let sync_level = track.sync_level.as_deref().unwrap_or("");
     let allows_word_sync = matches!(sync_level, "syllable" | "word");
 
@@ -328,24 +351,18 @@ fn record_from_response(
         return None;
     }
 
-    let duration = resp
-        .metadata
-        .as_ref()
+    let duration = metadata
         .and_then(|m| m.duration.as_ref())
         .and_then(parse_duration_secs)
         .or_else(|| fallback_duration_secs.map(f64::from))
         .unwrap_or(0.0);
 
-    let track_name = resp
-        .metadata
-        .as_ref()
+    let track_name = metadata
         .and_then(|m| m.title.clone())
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| fallback_title.to_string());
 
-    let artist_name = resp
-        .metadata
-        .as_ref()
+    let artist_name = metadata
         .and_then(|m| m.artist.clone())
         .filter(|a| !a.trim().is_empty())
         .unwrap_or_else(|| fallback_artist.to_string());

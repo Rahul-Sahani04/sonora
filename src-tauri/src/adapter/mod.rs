@@ -18,6 +18,7 @@ use crate::normalization::compute_track_id;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AdapterSample {
     pub found: bool,
+    pub spotify_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -61,6 +62,7 @@ pub fn to_snapshot(sample: AdapterSample, captured_at_ms: u64) -> PlaybackSnapsh
     };
 
     PlaybackSnapshot {
+        spotify_id: sample.spotify_id,
         track_id: compute_track_id(&title, &artist, sample.duration_ms),
         title,
         artist,
@@ -107,6 +109,7 @@ mod tests {
     fn sample_becomes_playing_snapshot() {
         let sample = AdapterSample {
             found: true,
+            spotify_id: None,
             title: "Satellite Heart".into(),
             artist: "Mira Sol".into(),
             album: Some("Soft Signals".into()),

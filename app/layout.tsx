@@ -12,7 +12,7 @@ const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono'
 
 export const metadata: Metadata = {
   title: 'SONORA — Lyrics in motion',
-  description: 'Four cinematic ways to see your favorite lyrics move with the music.',
+  description: 'Five cinematic ways to see your favorite lyrics move with the music.',
   generator: 'v0.app',
   icons: {
     icon: [

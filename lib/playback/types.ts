@@ -11,6 +11,7 @@ export type PlaybackStatus =
 
 export interface PlaybackSnapshot {
   trackId: string
+  spotifyId?: string | null
   title: string
   artist: string
   album: string | null
@@ -75,7 +76,7 @@ export interface LyricPayload {
   plainLyrics: string | null
   syncedLyrics: string | null
   offsetMs: number
-  /** cache | api:get | api:search | liriqo | manual | none */
+  /** cache | api:get | api:search | liriqo | amll | better | manual | none */
   source: string
   provider?: string | null
   message?: string | null

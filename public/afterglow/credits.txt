@@ -1,0 +1,7 @@
+Moon color map from NASA's Scientific Visualization Studio
+NASA/GSFC/Arizona State University
+https://svs.gsfc.nasa.gov/4720/
+lroc_color_poles_1k.jpg
+
+Bodoni Moda Black and Mrs Saint Delafield (Latin WOFF2), via Fontsource.
+SIL Open Font License 1.1. See accompanying license files.

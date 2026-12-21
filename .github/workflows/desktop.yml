@@ -1,0 +1,74 @@
+name: Desktop release builds
+on:
+  push:
+    branches: [master]
+    paths:
+      - src-tauri/tauri.conf.json
+      - .github/workflows/desktop.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macOS-universal
+          - os: windows-latest
+            platform: Windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.3.4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm exec tsc --noEmit
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        env:
+          CARGO_PROFILE_TEST_DEBUG: 0
+      - name: Build and verify universal app
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          pnpm exec tauri build --target universal-apple-darwin --bundles app --config '{"build":{"beforeBuildCommand":null}}'
+          cd src-tauri/target/universal-apple-darwin/release/bundle/macos
+          lipo -verify_arch arm64 x86_64 SONORA.app/Contents/MacOS/sonora
+          codesign --force --deep --sign - SONORA.app
+          codesign --verify --deep --strict SONORA.app
+          ditto -c -k --keepParent SONORA.app "$GITHUB_WORKSPACE/SONORA-macOS-universal.zip"
+          unzip -tq "$GITHUB_WORKSPACE/SONORA-macOS-universal.zip"
+      - name: Build and smoke-test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pnpm exec tauri build --bundles nsis --config '{"build":{"beforeBuildCommand":null}}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          Copy-Item $installer.FullName SONORA-Windows-x64-setup.exe
+          $dest = Join-Path $env:RUNNER_TEMP 'SonoraTest'
+          $setup = Start-Process $installer.FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Installer failed" }
+          $app = Start-Process "$dest/sonora.exe" -PassThru
+          Start-Sleep -Seconds 6
+          if ($app.HasExited) { throw "App exited during startup" }
+          Stop-Process -Id $app.Id
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: SONORA-${{ matrix.platform }}*
+          if-no-files-found: error
+          compression-level: 0

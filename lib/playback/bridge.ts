@@ -2,7 +2,7 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { PlaybackClock } from './clock'
+import { activeLineIndex, PlaybackClock } from './clock'
 import {
   EVENTS,
   EMPTY_LYRICS,
@@ -57,9 +57,13 @@ export async function attachPlayback(
 
   let current: PlaybackSnapshot | null = null
   let receivedLyrics = false
+  let visible: LyricPayload | null = null
+  let cancelUpgrade: (() => void) | undefined
   const acceptSnapshot = (next: PlaybackSnapshot) => {
     if (current && next.capturedAtMs < current.capturedAtMs) return
     if (current?.trackId !== next.trackId) {
+      cancelUpgrade?.()
+      visible = null
       receivedLyrics = false
       clock.setUserOffsetMs(0)
       handlers.onLyrics({ ...EMPTY_LYRICS, trackId: next.trackId })
@@ -71,8 +75,27 @@ export async function attachPlayback(
   const acceptLyrics = (payload: LyricPayload) => {
     if (payload.trackId !== current?.trackId) return
     receivedLyrics = true
+    cancelUpgrade?.()
+    const apply = () => {
+      cancelUpgrade?.()
+      cancelUpgrade = undefined
+      visible = payload
+      handlers.onLyrics({ ...payload, offsetMs: clock.getUserOffsetMs() })
+    }
     clock.setUserOffsetMs(payload.offsetMs)
-    handlers.onLyrics(payload)
+    // Replace a synced verse at the next incoming vocal onset. Plain text,
+    // explicit selections, seeks and paused playback can switch immediately.
+    if (visible?.state !== 'synced' || payload.state !== 'synced' ||
+        payload.source === 'manual' || !current.isPlaying) return apply()
+    const now = clock.songTimeMs()
+    const line = activeLineIndex(payload.lines, now)
+    const boundary = payload.lines[line + 1]?.timeMs
+    if (line < 0 || boundary === undefined || now - payload.lines[line].timeMs < 80) return apply()
+    let previous = now
+    cancelUpgrade = clock.subscribe(time => {
+      if (time >= boundary || !current?.isPlaying || time < previous || time - previous > 500) apply()
+      previous = time
+    })
   }
 
   const unlisteners: UnlistenFn[] = []
@@ -95,6 +118,7 @@ export async function attachPlayback(
       if (payload && !receivedLyrics) acceptLyrics(payload)
     }
   } catch (error) {
+    cancelUpgrade?.()
     unlisteners.forEach((unlisten) => unlisten())
     throw error
   }
@@ -111,6 +135,7 @@ export async function attachPlayback(
     document.removeEventListener('visibilitychange', recover)
     if (detached) return
     detached = true
+    cancelUpgrade?.()
     unlisteners.forEach((unlisten) => unlisten())
   }
 }

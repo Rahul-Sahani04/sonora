@@ -57,7 +57,13 @@ export function usePlayback() {
 
     if (!isTauri()) {
       setSnapshot(clock.preview(previewSnapshot, 0, true))
-      setLyrics(previewLyrics)
+      if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).has('stickers')) {
+        const lines = [...previewLyrics.lines]
+        lines[2] = { timeMs: 6400, text: 'I need to feel the pain' }
+        lines[3] = { timeMs: 9600, text: 'Sad songs tonight' }
+        setLyrics({ ...previewLyrics, lines })
+        setSnapshot(clock.preview(previewSnapshot, 6400, true))
+      } else setLyrics(previewLyrics)
     } else {
       void attachPlayback(clockRef.current!, {
         onSnapshot: (next) => {

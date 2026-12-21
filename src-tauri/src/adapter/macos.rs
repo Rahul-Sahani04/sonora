@@ -22,8 +22,12 @@ tell application "Spotify"
     set artistText to (artist of current track) as text
     set albumText to (album of current track) as text
     set durationText to (duration of current track) as text
+    set trackUri to ""
+    try
+        set trackUri to (id of current track) as text
+    end try
     set positionText to (player position) as text
-    return stateText & "~~SONORA~~" & titleText & "~~SONORA~~" & artistText & "~~SONORA~~" & albumText & "~~SONORA~~" & durationText & "~~SONORA~~" & positionText
+    return stateText & "~~SONORA~~" & titleText & "~~SONORA~~" & artistText & "~~SONORA~~" & albumText & "~~SONORA~~" & durationText & "~~SONORA~~" & positionText & "~~SONORA~~" & trackUri
 end tell
 "#;
 
@@ -69,7 +73,7 @@ impl PlaybackAdapter for MacosAdapter {
 
 fn parse_sample(text: &str) -> AdapterSample {
     let parts: Vec<&str> = text.split(SEP).collect();
-    if parts.len() != 6 {
+    if !(6..=7).contains(&parts.len()) {
         return AdapterSample::not_found(Some("unexpected AppleScript response".to_string()));
     }
     let is_playing = parts[0].trim().eq_ignore_ascii_case("playing");
@@ -80,6 +84,8 @@ fn parse_sample(text: &str) -> AdapterSample {
 
     AdapterSample {
         found: true,
+        spotify_id: parts.get(6).map(|uri| uri.trim().trim_start_matches("spotify:track:"))
+            .filter(|id| crate::timed::valid_id(id)).map(str::to_owned),
         title: parts[1].trim().to_string(),
         artist: parts[2].trim().to_string(),
         album: Some(parts[3].trim().to_string()),
@@ -147,4 +153,32 @@ mod tests {
         assert_eq!(parse_duration_ms("194"), 194_000);
         assert_eq!(parse_duration_ms("0"), 0);
     }
+}
+
+/// Read cover art on demand, outside the position poll. Check the URI in the
+/// same Apple event script so a skip cannot attach another song's artwork.
+pub async fn cover_url(spotify_id: &str) -> Option<reqwest::Url> {
+    if !crate::timed::valid_id(spotify_id) {
+        return None;
+    }
+    let script = r#"
+if application "Spotify" is not running then return ""
+tell application "Spotify"
+    set song to current track
+    return (id of song as text) & "~~SONORA~~" & (artwork url of song as text)
+end tell
+"#;
+    let output = tokio::time::timeout(
+        Duration::from_secs(3),
+        Command::new("osascript").kill_on_drop(true).arg("-e").arg(script).output(),
+    ).await.ok()?.ok()?;
+    let text = std::str::from_utf8(&output.stdout).ok()?;
+    let (id, url) = text.trim().split_once(SEP)?;
+    if id.trim_start_matches("spotify:track:") != spotify_id {
+        return None;
+    }
+    let url = reqwest::Url::parse(url).ok()?;
+    let trusted = url.scheme() == "https"
+        && matches!(url.host_str(), Some("i.scdn.co" | "image-cdn-ak.spotifycdn.com" | "image-cdn-fa.spotifycdn.com"));
+    trusted.then_some(url)
 }

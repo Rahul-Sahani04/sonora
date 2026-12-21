@@ -19,6 +19,9 @@ use crate::playback::PlaybackManager;
 pub struct PlaybackSnapshot {
     /// Deterministic key: normalize(title) | normalize(artist) | seconds.
     pub track_id: String,
+    /// Original platform id for TTML lookups. Keep the local key for offsets.
+    #[serde(default)]
+    pub spotify_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -249,6 +252,7 @@ pub struct ApiErrorBody {
 pub struct AppState {
     pub playback: Arc<PlaybackManager>,
     pub lrclib: Arc<LrclibClient>,
+    pub timed_http: reqwest::Client,
     pub liriqo: Arc<crate::liriqo::LiriqoClient>,
     pub cache: Arc<LyricsCache>,
 }

@@ -18,6 +18,10 @@ function writtenLine(line: LyricLine): LyricLine {
   const parts = line.words?.filter(w => w.text.trim() && Number.isFinite(w.startMs))
     .sort((a, b) => a.startMs - b.startMs)
   if (!parts?.length) return { ...line, words: null }
+  // Timed spans are the readable units in scripts without word spaces.
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(line.text)) {
+    return { ...line, words: parts }
+  }
   const spelling = line.text.trim().split(/\s+/)
   const joined = parts.map(w => w.text.trim()).join('')
   if (spelling.join('') !== joined || spelling.length >= parts.length) return { ...line, words: parts }
@@ -89,7 +93,9 @@ export function compose(lines: LyricLine[], duration: number, limit: number) {
       length += tokens[end++].text.length
     }
     const words = tokens.slice(start, end)
-    const weight = (w: Token) => wordTimingWeight(w.text) + Math.min(1, (w.endMs - w.timeMs) / 1400)
+    // Break near-ties in favor of the phrase ending, including rounded estimates.
+    const weight = (w: Token) => wordTimingWeight(w.text) +
+      Math.min(1, (w.endMs - w.timeMs) / 1400) + (w === words.at(-1) ? .12 : 0)
     const hero = words.reduce((a, b) => weight(b) >= weight(a) ? b : a)
     const previous = phrases.at(-1)
     if (previous && words[0].lineIndex !== previous.words[0].lineIndex &&

@@ -3,6 +3,7 @@
 import { RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
+import type { Palette } from '@/lib/playback/afterglow-palette'
 import type { StageAccent } from './stage-canvas'
 import {
   DEFAULT_STAGE_SETTINGS,
@@ -11,6 +12,7 @@ import {
 } from '@/lib/playback/stage-settings'
 
 interface StageControlsProps {
+  palette?: { colors: Palette; fromCover: boolean }
   trackOffset?: number
   onTrackOffset: (offset: number) => Promise<void>
   open: boolean
@@ -28,6 +30,7 @@ const FONT_OPTIONS: { id: StageFont; label: string }[] = [
 ]
 
 export const StageControls = memo(function StageControls({
+  palette,
   trackOffset,
   onTrackOffset,
   open,
@@ -119,6 +122,27 @@ export const StageControls = memo(function StageControls({
             </div>
           </div>
 
+          {palette ? (
+            <div className="controls-section">
+              <div className="controls-row-label">
+                <span>Afterglow gradient</span>
+                <span className="controls-value">{settings.afterglow ? 'Manual' : palette.fromCover ? 'Album art' : 'Auto · Neon fallback'}</span>
+              </div>
+              <div className="gradient-picker">
+                {palette.colors.map((color, i) => (
+                  <label key={i}>
+                    <input type="color" value={color} aria-label={i ? 'End color' : 'Start color'}
+                      onChange={event => patch('afterglow', i
+                        ? [palette.colors[0], event.target.value]
+                        : [event.target.value, palette.colors[1]])} />
+                    {color}
+                  </label>
+                ))}
+              </div>
+              <button type="button" className="controls-seg-btn" aria-pressed={!settings.afterglow}
+                onClick={() => patch('afterglow', null)}>Follow album colors</button>
+            </div>
+          ) : <>
           <div className="controls-section">
             <div className="controls-row-label">
               <span>Glow Accent</span>
@@ -159,6 +183,7 @@ export const StageControls = memo(function StageControls({
             </div>
           </div>
 
+          </>}
           <div className="controls-section">
             <label className="controls-slider-label">
               <span className="controls-row-label">

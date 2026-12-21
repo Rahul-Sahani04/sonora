@@ -2,17 +2,19 @@
 
 import { memo, useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import type { Palette } from '@/lib/playback/afterglow-palette'
 import type { PlaybackClock } from '@/lib/playback/clock'
 import { activeLineIndex } from '@/lib/playback/clock'
 import { point, camera, envelope, type Score } from '@/lib/playback/score'
 import { INK_LANDSCAPE } from './ink-landscape'
 
-export type StageTheme = 'constellation' | 'thread' | 'kinetic' | 'ink'
+export type StageTheme = 'constellation' | 'thread' | 'kinetic' | 'ink' | 'afterglow'
 export type StageAccent = 'amber' | 'gold' | 'starlight' | 'rose'
 
 interface StageCanvasProps {
   theme: StageTheme
   accent: StageAccent
+  gradient: Palette
   score: Score
   playbackClock: PlaybackClock
   isPlaying: boolean
@@ -26,6 +28,7 @@ const THEME_MODE: Record<StageTheme, number> = {
   thread: 1,
   kinetic: 2,
   ink: 3,
+  afterglow: 4,
 }
 
 const ACCENT_RGB: Record<StageAccent, [number, number, number]> = {
@@ -64,6 +67,10 @@ const BACKDROP_FRAG = /* glsl */ `
   uniform vec3 u_accent;
   uniform float u_edgeGlow;
   uniform float u_scene;
+  uniform sampler2D u_moon;
+  uniform float u_dust;
+  uniform vec3 u_inkStart;
+  uniform vec3 u_inkEnd;
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -98,6 +105,33 @@ const BACKDROP_FRAG = /* glsl */ `
     vec2 uv = gl_FragCoord.xy / u_resolution.xy;
     vec2 p = uv * 2.0 - 1.0;
     p.x *= u_resolution.x / max(u_resolution.y, 1.0);
+
+    if (u_mode > 3.5) {
+      // Orthographic projection of NASA's LROC albedo map with a moving terminator.
+      float aspect = u_resolution.x / max(u_resolution.y, 1.);
+      vec2 q = p / min(1., aspect);
+      q -= vec2(.23 * sin(u_time * .22), .12 + .06 * u_scene);
+      float radius = .45 + .014 * u_pulse;
+      float d = length(q);
+      vec3 tint = mix(u_inkStart, u_inkEnd, smoothstep(-.9,.9,q.x));
+      vec3 col = vec3(.007,.006,.019) + tint * .068 * exp(-2.2*d) * u_edgeGlow;
+      if (d <= radius) {
+        vec2 pos = q / radius;
+        vec3 n = vec3(pos, sqrt(max(0.,1.-dot(pos,pos))));
+        vec2 tex = vec2(.5 + atan(n.x, n.z) / 6.28318 + .09 * sin(.06*u_time), .5 + asin(n.y) / 3.14159);
+        float lunar = texture2D(u_moon, tex).r;
+        float light = max(0., dot(n, normalize(vec3(-.58,.8,.22 + .14*u_scene))));
+        col = vec3(.008,.006,.017) + (.04 + .67 * light) * lunar * mix(vec3(1.),tint,.28);
+      } else {
+        vec2 grid = gl_FragCoord.xy / 48.;
+        float k = hash(floor(grid));
+        float dist = length(fract(grid) - vec2(.15 + .7*k,.15+.7*fract(k*61.)));
+        col += step(.68,k) * (1.-smoothstep(.0,.026,dist)) * (.34+.18*sin(k*102.+u_time)) * u_dust;
+      }
+      col += (hash(gl_FragCoord.xy)-.5)*.029;
+      gl_FragColor = vec4(col, 1.);
+      return;
+    }
 
     if (u_mode >= 2.999) {
       gl_FragColor = vec4(landscape(uv, p), 1.);
@@ -283,6 +317,7 @@ const PARTICLES_FRAG = /* glsl */ `
 export const StageCanvas = memo(function StageCanvas({
   theme,
   accent,
+  gradient,
   score,
   playbackClock,
   isPlaying,
@@ -292,6 +327,11 @@ export const StageCanvas = memo(function StageCanvas({
 }: StageCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const redraw = useRef<(() => void) | null>(null)
+  const ink = useRef([new THREE.Color(), new THREE.Color()])
+  useEffect(() => {
+    gradient.forEach((hex, i) => ink.current[i].set(hex).convertLinearToSRGB())
+    redraw.current?.()
+  }, [gradient])
   const targetModeRef = useRef<number>(THEME_MODE[theme])
   const targetAccentRef = useRef<[number, number, number]>(ACCENT_RGB[accent])
   const targetPlayingRef = useRef<number>(isPlaying ? 1 : 0)
@@ -365,6 +405,10 @@ export const StageCanvas = memo(function StageCanvas({
       u_accent: { value: new THREE.Vector3(initialAccent[0], initialAccent[1], initialAccent[2]) },
       u_edgeGlow: { value: targetEdgeGlowRef.current },
       u_scene: { value: 0 },
+      u_moon: { value: null as THREE.Texture | null },
+      u_dust: { value: particleIntensity },
+      u_inkStart: { value: ink.current[0] },
+      u_inkEnd: { value: ink.current[1] },
     }
     const bgGeo = new THREE.PlaneGeometry(2, 2)
     const bgMat = new THREE.ShaderMaterial({
@@ -490,6 +534,10 @@ export const StageCanvas = memo(function StageCanvas({
       ptGeo.setDrawRange(0, tracing ? budget : ambientCount)
 
       bgUniforms.u_mode.value = ptUniforms.u_mode.value = targetModeRef.current
+      if (targetModeRef.current === 4 && !bgUniforms.u_moon.value) {
+        bgUniforms.u_moon.value = new THREE.TextureLoader().load('/afterglow/moon.jpg', () => redraw.current?.())
+      }
+      bgUniforms.u_dust.value = targetParticleRef.current
       bgUniforms.u_playing.value = ptUniforms.u_playing.value = targetPlayingRef.current
       bgUniforms.u_edgeGlow.value = targetEdgeGlowRef.current
       ptUniforms.u_particleGlow.value = targetParticleRef.current
@@ -507,7 +555,7 @@ export const StageCanvas = memo(function StageCanvas({
 
       renderer.clear()
       renderer.render(bgScene, bgCamera)
-      renderer.render(ptScene, ptCamera)
+      if (targetModeRef.current !== 4) renderer.render(ptScene, ptCamera)
     }
     const refresh = () => {
       lastTime = -1
@@ -524,6 +572,7 @@ export const StageCanvas = memo(function StageCanvas({
       resizeObserver.disconnect()
       bgGeo.dispose()
       bgMat.dispose()
+      bgUniforms.u_moon.value?.dispose()
       ptGeo.dispose()
       ptMat.dispose()
       renderer.dispose()

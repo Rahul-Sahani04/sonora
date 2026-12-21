@@ -1,0 +1,355 @@
+//! Compete on verified cue quality, independent of provider response order.
+use super::{duration_secs, error_payload, lrc, matching, payload_from, LrclibError};
+use crate::models::{AppState, LyricPayload, LyricRecord, LyricStateKind, PlaybackSnapshot};
+use crate::normalization::similarity;
+use std::time::Duration;
+use tokio::task::JoinSet;
+
+type Quality = (u8, usize, bool, u8, usize, u64);
+
+fn version(title: &str) -> Vec<&'static str> {
+    let lower = title.to_lowercase();
+    [
+        "live",
+        "remix",
+        "acoustic",
+        "slowed",
+        "instrumental",
+        "karaoke",
+        "sped up",
+        "demo",
+    ]
+    .into_iter()
+    .filter(|tag| {
+        lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == *tag)
+            || (*tag == "sped up" && lower.contains("sped up"))
+    })
+    .collect()
+}
+
+fn quality(track: &PlaybackSnapshot, record: &LyricRecord) -> Option<Quality> {
+    let title = similarity(&track.title, &record.track_name);
+    let artist = similarity(&track.artist, &record.artist_name);
+    let duration = (record.duration * 1000.).round() as u64;
+    if title < 0.65
+        || artist < 0.5
+        || version(&track.title) != version(&record.track_name)
+        || (duration > 0 && track.duration_ms.abs_diff(duration) > 5000)
+    {
+        return None;
+    }
+    let album = track
+        .album
+        .as_ref()
+        .zip(record.album_name.as_ref())
+        .map_or(0., |(a, b)| similarity(a, b));
+    let confidence = ((title * 45. + artist * 45. + album * 10.).round()) as u8;
+    let (state, lines) = lrc::build_lines(record);
+    let exact = record.provider.as_deref() == Some("AMLL");
+    let mut timed = 0;
+    let mut total = 0;
+    let mut syllables = 0;
+    let limit = track.duration_ms.saturating_add(1500);
+    let tier = match state {
+        LyricStateKind::Synced => {
+            if lines.windows(2).any(|w| w[0].time_ms > w[1].time_ms)
+                || lines.iter().any(|l| l.time_ms > limit)
+            {
+                return None;
+            }
+            for line in &lines {
+                let count = line.text.split_whitespace().count().max(1);
+                total += count;
+                let Some(words) = &line.words else {
+                    continue;
+                };
+                if words.windows(2).any(|w| w[0].start_ms > w[1].start_ms)
+                    || words.iter().any(|w| {
+                        w.start_ms > limit || w.end_ms.is_some_and(|e| e < w.start_ms || e > limit)
+                    })
+                {
+                    return None;
+                }
+                let distinct = words
+                    .iter()
+                    .filter(|w| !w.text.trim().is_empty())
+                    .map(|w| w.start_ms)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
+                if distinct > 1 || count == 1 {
+                    timed += distinct.min(count);
+                    if distinct > count {
+                        syllables += 1;
+                    }
+                }
+            }
+            if timed == 0 && lines.len() > 1 && lines.first()?.time_ms == lines.last()?.time_ms {
+                return None;
+            }
+            // A short fragment should not displace a complete synced song.
+            if lines.len() < 3 && track.duration_ms > 90_000 && total < 15 {
+                2
+            } else if timed * 5 >= total * 4 && timed > 0 {
+                if syllables * 5 >= lines.len() {
+                    5
+                } else {
+                    4
+                }
+            } else if timed * 2 >= total && timed > 0 {
+                3
+            } else {
+                2
+            }
+        }
+        LyricStateKind::Instrumental | LyricStateKind::Unsynced => 1,
+        _ => return None,
+    };
+    Some((
+        tier,
+        timed * 100 / total.max(1),
+        exact,
+        confidence,
+        lines.len(),
+        record.id,
+    ))
+}
+
+type ResultSet = Result<Option<LyricRecord>, ()>;
+type Jobs = JoinSet<(&'static str, ResultSet)>;
+
+fn job(
+    jobs: &mut Jobs,
+    source: &'static str,
+    future: impl std::future::Future<Output = ResultSet> + Send + 'static,
+) {
+    jobs.spawn(async move {
+        (
+            source,
+            tokio::time::timeout(Duration::from_secs(8), future)
+                .await
+                .unwrap_or(Err(())),
+        )
+    });
+}
+
+fn search(
+    jobs: &mut Jobs,
+    state: &AppState,
+    track: PlaybackSnapshot,
+    skip: Option<u64>,
+    words_only: bool,
+) {
+    let client = state.lrclib.clone();
+    job(jobs, "api:search", async move {
+        let album = track.album.as_deref();
+        let list = match client.search_v2(&track.title, &track.artist, None).await {
+            Ok(list) => list,
+            Err(LrclibError::NotFound) => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let mut candidates =
+            matching::rank(&track.title, &track.artist, album, track.duration_ms, list);
+        candidates.retain(|c| {
+            Some(c.id) != skip
+                && !c.instrumental
+                && c.score >= matching::MIN_ACCEPT_SCORE
+                && (!words_only || c.has_word_sync)
+                && c.duration_ms.abs_diff(track.duration_ms) <= 5000
+                && version(&track.title) == version(&c.track_name)
+        });
+        candidates.sort_by_key(|c| (!c.has_word_sync, !c.has_synced_lyrics.unwrap_or(false)));
+        let mut best = None;
+        for c in candidates.into_iter().take(2) {
+            match client.get_by_id(c.id).await {
+                Ok(record) => {
+                    if let Some(q) = quality(&track, &record) {
+                        if best.as_ref().map_or(true, |(prev, _)| q > *prev) {
+                            best = Some((q, record));
+                        }
+                    }
+                }
+                Err(LrclibError::NotFound) => continue,
+                Err(_) if best.is_none() => return Err(()),
+                Err(_) => break,
+            }
+        }
+        Ok(best.map(|(_, record)| record))
+    });
+}
+
+pub async fn resolve(
+    state: &AppState,
+    track: &PlaybackSnapshot,
+    publish: impl Fn(&LyricPayload),
+) -> LyricPayload {
+    let cache = &state.cache;
+    let key = &track.track_id;
+    if let Some(id) = cache.get_override(key) {
+        let record = match cache.get_by_id(id) {
+            Some(r) => r,
+            None => match state.lrclib.get_by_id(id).await {
+                Ok(r) => {
+                    cache.put(key, r.clone());
+                    r
+                }
+                Err(e) => return error_payload(key, &e),
+            },
+        };
+        return payload_from(key, &record, cache, "manual");
+    }
+
+    let mut best = cache
+        .for_recording(key, track.spotify_id.as_deref())
+        .and_then(|r| quality(track, &r).map(|q| (q, r, "cache")));
+    let mut displayed = false;
+    if let Some((_, record, _)) = &best {
+        let payload = payload_from(key, record, cache, "cache");
+        if cache.recent_scan(key, track.spotify_id.as_deref()) {
+            return payload;
+        }
+        publish(&payload);
+        displayed = true;
+    } else if cache.is_recent_not_found(key, 600_000) {
+        return LyricPayload::for_state(key, LyricStateKind::NotFound, None);
+    }
+
+    let mut jobs = Jobs::new();
+    for (source, amll) in [("amll", true), ("better", false)] {
+        let http = state.timed_http.clone();
+        let t = track.clone();
+        job(&mut jobs, source, async move {
+            crate::timed::fetch(&http, &t, amll).await
+        });
+    }
+    let client = state.liriqo.clone();
+    let t = track.clone();
+    job(&mut jobs, "liriqo", async move {
+        client
+            .get_lyrics(
+                &t.title,
+                &t.artist,
+                t.album.as_deref(),
+                duration_secs(t.duration_ms),
+            )
+            .await
+            .map_err(|_| ())
+    });
+    let client = state.lrclib.clone();
+    let t = track.clone();
+    job(&mut jobs, "api:get", async move {
+        match client
+            .get_by_signature(
+                &t.title,
+                &t.artist,
+                t.album.as_deref(),
+                duration_secs(t.duration_ms),
+            )
+            .await
+        {
+            Ok(r) => Ok(Some(r)),
+            Err(LrclibError::NotFound) => Ok(None),
+            Err(_) => Err(()),
+        }
+    });
+
+    let mut failed = false;
+    let mut answered = false;
+    while let Some(result) = jobs.join_next().await {
+        let Ok((source, result)) = result else {
+            failed = true;
+            continue;
+        };
+        let record = match result {
+            Ok(record) => {
+                if source != "amll" || track.spotify_id.is_some() {
+                    answered = true;
+                }
+                record
+            }
+            Err(()) => {
+                failed = true;
+                // A timeout or malformed exact match must still trigger search.
+                None
+            }
+        };
+        let candidate = record.and_then(|r| quality(track, &r).map(|q| (q, r)));
+        if source == "api:get" {
+            let tier = candidate.as_ref().map_or(0, |(q, _)| q.0);
+            if tier < 4 {
+                search(
+                    &mut jobs,
+                    state,
+                    track.clone(),
+                    candidate.as_ref().map(|(_, r)| r.id),
+                    tier >= 2,
+                );
+            }
+        }
+        let Some((rank, record)) = candidate else {
+            continue;
+        };
+        if let Some((current, _, _)) = &best {
+            if rank <= *current {
+                continue;
+            }
+        }
+        if !displayed && rank.0 >= 2 {
+            publish(&payload_from(key, &record, cache, source));
+            displayed = true;
+        }
+        best = Some((rank, record, source));
+    }
+    if let Some((rank, record, source)) = best {
+        let ttl = if failed {
+            600
+        } else if rank.0 >= 4 {
+            604800
+        } else {
+            21600
+        };
+        cache.put_scanned(key, record.clone(), track.spotify_id.clone(), ttl);
+        return payload_from(key, &record, cache, source);
+    }
+    if failed {
+        let state = if answered {
+            LyricStateKind::Error
+        } else {
+            LyricStateKind::Offline
+        };
+        return LyricPayload::for_state(
+            key,
+            state,
+            Some("Lyrics lookup incomplete. Retrying.".into()),
+        );
+    }
+    cache.mark_not_found(key);
+    LyricPayload::for_state(key, LyricStateKind::NotFound, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ranks_actual_timing_and_rejects_wrong_versions() {
+        let track = crate::adapter::to_snapshot(
+            crate::adapter::AdapterSample {
+                title: "Dawn".into(),
+                artist: "Skies".into(),
+                duration_ms: 60_000,
+                found: true,
+                ..Default::default()
+            },
+            0,
+        );
+        let mut record: LyricRecord = serde_json::from_str(r#"{"id":2,"trackName":"Dawn","artistName":"Skies","duration":60,"plainLyrics":"Hello world","hasWordSync":true}"#).unwrap();
+        let plain = quality(&track, &record).unwrap();
+        record.synced_lyrics = Some("[00:02]Hello world".into());
+        let line = quality(&track, &record).unwrap();
+        record.synced_lyrics = Some("[00:02]<00:02.10>Hello <00:02.85>world".into());
+        assert!(quality(&track, &record).unwrap() > line && line > plain);
+        record.track_name = "Dawn (Live)".into();
+        assert!(quality(&track, &record).is_none());
+    }
+}
