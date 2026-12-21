@@ -27,6 +27,48 @@ export interface PlaybackClockOptions {
  * render loop can poll `songTimeMs()` at frame rate without re-rendering.
  */
 export class PlaybackClock {
+  private listeners = new Set<(time: number, frame: number) => void>()
+  private frame = 0
+  private rate = 1
+  private loop = false
+  private horizon = Infinity
+
+  /** One sample per display frame, shared by the DOM, background and UI. */
+  subscribe(listener: (time: number, frame: number) => void) {
+    this.listeners.add(listener)
+    if (!this.frame) this.frame = requestAnimationFrame(this.tick)
+    return () => {
+      this.listeners.delete(listener)
+      if (!this.listeners.size) {
+        cancelAnimationFrame(this.frame)
+        this.frame = 0
+      }
+    }
+  }
+
+  private tick = (frame: number) => {
+    this.frame = requestAnimationFrame(this.tick)
+    const time = this.songTimeMs()
+    for (const listener of this.listeners) listener(time, frame)
+  }
+
+  /** Stop extrapolating after missed desktop heartbeats. */
+  setSampleHorizon(ms: number) {
+    this.horizon = ms
+  }
+
+  /** Local, silent preview transport. Explicit scrubs bypass drift correction. */
+  preview(sample: PlaybackSnapshot, positionMs: number, playing: boolean, rate = 1) {
+    this.loop = true
+    this.rate = rate
+    this.anchorMs = this.now()
+    this.slewOffsetMs = 0
+    this.frozenMs = playing ? null : positionMs
+    this.snapshot = { ...sample, positionMs, capturedAtMs: this.anchorMs,
+      isPlaying: playing, status: playing ? 'playing' : 'paused' }
+    return this.snapshot
+  }
+
   private snapshot: PlaybackSnapshot | null = null
   private readonly now: () => number
   private readonly seekSnapThresholdMs: number
@@ -56,19 +98,15 @@ export class PlaybackClock {
   ingest(snapshot: PlaybackSnapshot): IngestResult {
     const previous = this.snapshot
     const nowMs = this.now()
-    const previousSongTime = previous ? this.songTimeMs() : null
     const trackChanged = !previous || previous.trackId !== snapshot.trackId
-    // Where the new snapshot says we are *right now*, on its own anchor.
-    // Comparing against the predicted position (rather than the raw
-    // positionMs) keeps the seek test honest when poll latency varies.
-    const newBaseMs =
-      snapshot.positionMs + (nowMs - (snapshot.capturedAtMs + this.clockOffsetMs))
-    const predictedBaseMs =
-      previousSongTime !== null
-        ? previousSongTime - this.userOffsetMs - this.globalOffsetMs
-        : null
-    const driftMs =
-      predictedBaseMs !== null && !trackChanged ? newBaseMs - predictedBaseMs : 0
+    if (trackChanged && previous) this.userOffsetMs = 0
+    const moving = snapshot.isPlaying && snapshot.status === 'playing'
+    const age = nowMs - (snapshot.capturedAtMs + this.clockOffsetMs)
+    const newBaseMs = snapshot.positionMs + (moving ? Math.min(age, this.horizon) : 0)
+    const driftMs = trackChanged ? 0 : newBaseMs - this.positionMs(nowMs)
+    const stale = nowMs - this.anchorMs >= this.horizon
+    this.rate = 1
+    this.loop = false
     const seeked = !trackChanged && Math.abs(driftMs) >= this.seekSnapThresholdMs
     const resumed = Boolean(previous && !previous.isPlaying && snapshot.isPlaying)
 
@@ -78,7 +116,7 @@ export class PlaybackClock {
       ? null
       : snapshot.positionMs
 
-    if (trackChanged || seeked || resumed || this.frozenMs !== null || Math.abs(driftMs) < 1) {
+    if (stale || trackChanged || seeked || resumed || this.frozenMs !== null || Math.abs(driftMs) < 1) {
       // Authoritative jump (or nothing to correct): land exactly on the
       // new snapshot. Paused snapshots are authoritative too — a frozen
       // playhead must sit on the reported position, not glide to it.
@@ -110,13 +148,16 @@ export class PlaybackClock {
     const snapshot = this.snapshot
     if (!snapshot) return 0
 
-    const now = this.now()
-    const base = this.frozenMs !== null
-      ? this.frozenMs
-      : snapshot.positionMs + (now - this.anchorMs) + this.slewOffsetAt(now)
+    const withOffset = this.positionMs() + this.userOffsetMs + this.globalOffsetMs
+    return Math.min(Math.max(withOffset, 0), snapshot.durationMs || Infinity)
+  }
 
-    const withOffset = base + this.userOffsetMs + this.globalOffsetMs
-    return Math.min(Math.max(withOffset, 0), Math.max(snapshot.durationMs, 0))
+  positionMs(now = this.now()): number {
+    if (!this.snapshot) return 0
+    if (this.frozenMs !== null) return this.frozenMs
+    const elapsed = Math.min(this.horizon, now - this.anchorMs)
+    const raw = this.snapshot.positionMs + elapsed * this.rate + this.slewOffsetAt(this.anchorMs + elapsed)
+    return this.loop && this.snapshot.durationMs ? raw % this.snapshot.durationMs : raw
   }
 
   /** User lyric offset in ms. Applies immediately, even while paused. */
@@ -166,6 +207,8 @@ export class PlaybackClock {
 
   reset(): void {
     this.snapshot = null
+    this.rate = 1
+    this.loop = false
     this.frozenMs = null
     this.anchorMs = 0
     this.userOffsetMs = 0

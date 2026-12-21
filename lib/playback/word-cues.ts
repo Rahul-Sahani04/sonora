@@ -44,6 +44,7 @@ export interface WordCueView {
   /** End of this word's sung window (start of the next word, or its breath). */
   endMs: number
   lineIndex: number
+  estimated?: boolean
 }
 
 /**
@@ -123,13 +124,14 @@ export function buildWordCues(lines: LyricLine[], durationMs: number): WordCueVi
     if (line.words?.length) {
       const words = line.words.filter((word) => word.text.trim())
       words.forEach((word, wordIndex) => {
-        const cueEnd =
-          word.endMs ??
-          words[wordIndex + 1]?.startMs ??
-          (isLast ? end : Math.max(start + 1, end - breathMs(end - start, false)))
+        const nextStart = words[wordIndex + 1]?.startMs
+        const release = word.endMs && word.endMs > word.startMs ? word.endMs : undefined
+        const cueEnd = nextStart !== undefined ? Math.min(nextStart, release ?? nextStart)
+          : release ?? (isLast ? Math.min(end, word.startMs + 3000) : end - breathMs(end - start, false))
         cues.push({
           key: `l${lineIndex}w${wordIndex}`,
           text: word.text.trim(),
+          estimated: 'estimated' in word && word.estimated === true,
           timeMs: word.startMs,
           endMs: Math.max(word.startMs + 1, cueEnd),
           lineIndex,

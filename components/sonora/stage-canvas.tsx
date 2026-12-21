@@ -3,7 +3,8 @@
 import { memo, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import type { PlaybackClock } from '@/lib/playback/clock'
-import { constellationPosition } from '@/lib/playback/lyric-accents'
+import { activeLineIndex } from '@/lib/playback/clock'
+import { point, camera, envelope, type Score } from '@/lib/playback/score'
 import { INK_LANDSCAPE } from './ink-landscape'
 
 export type StageTheme = 'constellation' | 'thread' | 'kinetic' | 'ink'
@@ -12,12 +13,8 @@ export type StageAccent = 'amber' | 'gold' | 'starlight' | 'rose'
 interface StageCanvasProps {
   theme: StageTheme
   accent: StageAccent
-  pulseKey: number
+  score: Score
   playbackClock: PlaybackClock
-  previousStarCount: number
-  cueIndex: number
-  cueStart: number
-  cueEnd: number
   isPlaying: boolean
   edgeGlow?: number
   particleIntensity?: number
@@ -286,12 +283,8 @@ const PARTICLES_FRAG = /* glsl */ `
 export const StageCanvas = memo(function StageCanvas({
   theme,
   accent,
-  pulseKey,
+  score,
   playbackClock,
-  cueIndex,
-  previousStarCount,
-  cueStart,
-  cueEnd,
   isPlaying,
   edgeGlow = 1,
   particleIntensity = 1,
@@ -305,12 +298,8 @@ export const StageCanvas = memo(function StageCanvas({
   const targetEdgeGlowRef = useRef<number>(edgeGlow)
   const targetParticleRef = useRef<number>(particleIntensity)
   const targetSpeedRef = useRef<number>(motionSpeed)
-  const cueRef = useRef({ cueIndex, cueStart, cueEnd, previousStarCount })
-  useEffect(() => {
-    cueRef.current = { cueIndex, cueStart, cueEnd, previousStarCount }
-  }, [cueIndex, cueStart, cueEnd, previousStarCount])
-  const pulseRef = useRef<number>(0)
-  const lastPulseKeyRef = useRef<number>(pulseKey)
+  const scoreRef = useRef(score)
+  useEffect(() => { scoreRef.current = score }, [score])
 
   useEffect(() => {
     targetModeRef.current = THEME_MODE[theme]
@@ -337,23 +326,14 @@ export const StageCanvas = memo(function StageCanvas({
   }, [isPlaying])
 
   useEffect(() => {
-    if (pulseKey !== lastPulseKeyRef.current) {
-      lastPulseKeyRef.current = pulseKey
-      pulseRef.current = 1
-    }
-  }, [pulseKey])
-
-  useEffect(() => {
     redraw.current?.()
-  }, [theme, accent, isPlaying, edgeGlow, particleIntensity])
+  }, [theme, accent, isPlaying, edgeGlow, particleIntensity, score, motionSpeed])
 
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
 
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
 
     let renderer: THREE.WebGLRenderer
     try {
@@ -383,8 +363,8 @@ export const StageCanvas = memo(function StageCanvas({
       u_pulse: { value: 0 },
       u_playing: { value: targetPlayingRef.current },
       u_accent: { value: new THREE.Vector3(initialAccent[0], initialAccent[1], initialAccent[2]) },
-      u_scene: { value: 0 },
       u_edgeGlow: { value: targetEdgeGlowRef.current },
+      u_scene: { value: 0 },
     }
     const bgGeo = new THREE.PlaneGeometry(2, 2)
     const bgMat = new THREE.ShaderMaterial({
@@ -468,106 +448,80 @@ export const StageCanvas = memo(function StageCanvas({
     syncSize()
     const resizeObserver = new ResizeObserver(() => {
       syncSize()
-      if (reducedMotion) {
-        renderer.clear()
-        renderer.render(bgScene, bgCamera)
-        renderer.render(ptScene, ptCamera)
-      }
+      redraw.current?.()
     })
     resizeObserver.observe(container)
 
-    if (reducedMotion) {
-      redraw.current = () => {
-        bgUniforms.u_mode.value = ptUniforms.u_mode.value = targetModeRef.current
-        bgUniforms.u_accent.value.set(...targetAccentRef.current)
-        ptUniforms.u_accent.value.copy(bgUniforms.u_accent.value)
-        bgUniforms.u_edgeGlow.value = targetEdgeGlowRef.current
-        ptUniforms.u_particleGlow.value = targetParticleRef.current
-        renderer.clear()
-        renderer.render(bgScene, bgCamera)
-        renderer.render(ptScene, ptCamera)
-      }
-      redraw.current()
-    } else {
-      const clock = new THREE.Clock()
-      let elapsed = 0
-      let budget = 10000
-      let frameAverage = 1 / 60
-      let sampleCount = 0
-      // Match the inset of the DOM star chart in normalized device coordinates.
-      const mobile = window.matchMedia('(max-width: 760px)')
-      const projectStar = (index: number, point: THREE.Vector2) => {
-        const [x, y] = constellationPosition(index)
-        const narrow = mobile.matches
-        point.set((x / 50 - 1) * (narrow ? .94 : .92), (1 - y / 50) * (narrow ? .89 : .93) + (narrow ? .07 : .05))
-      }
-      renderer.setAnimationLoop(() => {
-        const dt = Math.min(clock.getDelta(), 1 / 30)
-        elapsed += dt * targetSpeedRef.current * targetPlayingRef.current
-        const cue = cueRef.current
-        const tracing = targetModeRef.current === 0 && cue.cueIndex >= 0 && targetParticleRef.current > 0
-        if (tracing) {
-          frameAverage += (dt - frameAverage) * .05
-          if (++sampleCount >= 90) {
-            sampleCount = 0
-            if (frameAverage > .020) budget = Math.max(2500, budget / 2)
-            else if (frameAverage < .0175) budget = Math.min(count, budget * 2)
-          }
-          ptUniforms.u_originCount.value = Math.max(1, cue.previousStarCount)
-          for (let i = 0; i < ptUniforms.u_originCount.value; i++) {
-            projectStar(Math.max(0, cue.cueIndex - 1 - i), ptUniforms.u_origins.value[i])
-          }
-          projectStar(cue.cueIndex, ptUniforms.u_to.value)
-          const duration = Math.max(1, Math.min(420, cue.cueEnd - cue.cueStart))
-          ptUniforms.u_travel.value = THREE.MathUtils.clamp((playbackClock.songTimeMs() - cue.cueStart) / duration, 0, 1)
-          ptUniforms.u_density.value = 480 / budget
+    let budget = 10000
+    let frameAverage = 1 / 60
+    let sampleCount = 0
+    let lastTime = -1
+    let lastFrame = 0
+    const draw = (time: number, frame: number) => {
+      const dt = Math.min((frame - lastFrame) / 1000, .1)
+      lastFrame = frame
+      if (lastTime >= 0 && (media.matches || time === lastTime)) return
+      lastTime = time
+      const elapsed = media.matches ? 0 : time * .001 * targetSpeedRef.current
+      const { tokens, phrases } = scoreRef.current
+      const index = activeLineIndex(tokens, time)
+      const cue = tokens[index]
+      const tracing = !media.matches && targetModeRef.current === 0 && cue &&
+        time < cue.endMs + 1000 && targetParticleRef.current > 0
+      if (tracing) {
+        frameAverage += (dt - frameAverage) * .05
+        if (++sampleCount >= 90) {
+          sampleCount = 0
+          if (frameAverage > .020) budget = Math.max(2500, budget / 2)
+          else if (frameAverage < .0175) budget = Math.min(count, budget * 2)
         }
-        ptGeo.setDrawRange(0, tracing ? budget : ambientCount)
+        const [dx, dy] = camera(tokens, time)
+        const project = (i: number, dest: THREE.Vector2) => {
+          const [x, y] = point(Math.max(0, i))
+          dest.set((x + dx) / 50 - 1, 1 - (y + dy) / 50)
+        }
+        ptUniforms.u_originCount.value = 1
+        project(index - 1, ptUniforms.u_origins.value[0])
+        project(index, ptUniforms.u_to.value)
+        const duration = Math.max(1, Math.min(320, cue.endMs - cue.timeMs))
+        ptUniforms.u_travel.value = THREE.MathUtils.clamp((time - cue.timeMs) / duration, 0, 1)
+        ptUniforms.u_density.value = 480 / budget
+      }
+      ptGeo.setDrawRange(0, tracing ? budget : ambientCount)
 
-        const modeBlend = 1 - Math.exp(-5.5 * dt)
-        bgUniforms.u_mode.value += (targetModeRef.current - bgUniforms.u_mode.value) * modeBlend
-        ptUniforms.u_mode.value = bgUniforms.u_mode.value
+      bgUniforms.u_mode.value = ptUniforms.u_mode.value = targetModeRef.current
+      bgUniforms.u_playing.value = ptUniforms.u_playing.value = targetPlayingRef.current
+      bgUniforms.u_edgeGlow.value = targetEdgeGlowRef.current
+      ptUniforms.u_particleGlow.value = targetParticleRef.current
+      bgUniforms.u_accent.value.set(...targetAccentRef.current)
+      ptUniforms.u_accent.value.copy(bgUniforms.u_accent.value)
+      const pulse = media.matches ? 0 : envelope(phrases, time)
+      ptCamera.position.x = Math.sin(elapsed * .17) * .14
+      ptCamera.position.y = Math.sin(elapsed * .13) * .08
+      ptCamera.lookAt(0, 0, 0)
+      bgUniforms.u_time.value = elapsed
+      bgUniforms.u_scene.value = Math.sin(elapsed * .21)
+      bgUniforms.u_pulse.value = pulse
+      ptUniforms.u_time.value = elapsed
+      ptUniforms.u_pulse.value = pulse
 
-        const playBlend = 1 - Math.exp(-4.0 * dt)
-        bgUniforms.u_playing.value +=
-          (targetPlayingRef.current - bgUniforms.u_playing.value) * playBlend
-        ptUniforms.u_playing.value = bgUniforms.u_playing.value
-
-        bgUniforms.u_edgeGlow.value +=
-          (targetEdgeGlowRef.current - bgUniforms.u_edgeGlow.value) * playBlend
-        ptUniforms.u_particleGlow.value +=
-          (targetParticleRef.current - ptUniforms.u_particleGlow.value) * playBlend
-
-        const accentBlend = 1 - Math.exp(-4.5 * dt)
-        const [ar, ag, ab] = targetAccentRef.current
-        bgUniforms.u_accent.value.x += (ar - bgUniforms.u_accent.value.x) * accentBlend
-        bgUniforms.u_accent.value.y += (ag - bgUniforms.u_accent.value.y) * accentBlend
-        bgUniforms.u_accent.value.z += (ab - bgUniforms.u_accent.value.z) * accentBlend
-        ptUniforms.u_accent.value.copy(bgUniforms.u_accent.value)
-
-        pulseRef.current *= Math.exp(-3.4 * targetSpeedRef.current * dt)
-        if (pulseRef.current < 0.001) pulseRef.current = 0
-
-        ptCamera.position.x = Math.sin(elapsed * .17) * .14
-        ptCamera.position.y = Math.sin(elapsed * .13) * .08
-        ptCamera.lookAt(0, 0, 0)
-        const scene = Math.sin(lastPulseKeyRef.current * 1.7)
-        bgUniforms.u_scene.value += (scene - bgUniforms.u_scene.value) * (1 - Math.exp(-1.8 * dt))
-        bgUniforms.u_time.value = elapsed
-        bgUniforms.u_pulse.value = pulseRef.current
-        ptUniforms.u_time.value = elapsed
-        ptUniforms.u_pulse.value = pulseRef.current
-
-        renderer.clear()
-        renderer.render(bgScene, bgCamera)
-        renderer.render(ptScene, ptCamera)
-      })
+      renderer.clear()
+      renderer.render(bgScene, bgCamera)
+      renderer.render(ptScene, ptCamera)
     }
-
+    const refresh = () => {
+      lastTime = -1
+      draw(playbackClock.songTimeMs(), performance.now())
+    }
+    redraw.current = refresh
+    refresh()
+    media.addEventListener('change', refresh)
+    const stop = playbackClock.subscribe(draw)
     return () => {
+      stop()
+      media.removeEventListener('change', refresh)
       redraw.current = null
       resizeObserver.disconnect()
-      renderer.setAnimationLoop(null)
       bgGeo.dispose()
       bgMat.dispose()
       ptGeo.dispose()

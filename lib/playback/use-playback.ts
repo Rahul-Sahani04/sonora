@@ -10,8 +10,7 @@ import {
   selectCandidate,
 } from './bridge'
 import { previewLyrics, previewSnapshot } from './preview'
-import { activeLineIndex, PlaybackClock } from './clock'
-import { buildWordCues } from './word-cues'
+import { PlaybackClock } from './clock'
 import {
   EMPTY_LYRICS,
   type LyricCandidate,
@@ -22,7 +21,7 @@ import {
 /**
  * React binding for the backend decoder. The clock lives in a ref so the
  * render loop can read `clock.songTimeMs()` every frame without re-rendering;
- * `songTimeMs` state is throttled for ordinary UI (time labels, lyric index).
+ * `songTimeMs` state is throttled for ordinary UI (time labels).
  */
 export function usePlayback() {
   const clockRef = useRef<PlaybackClock | null>(null)
@@ -36,56 +35,34 @@ export function usePlayback() {
 
   const durationMs = snapshot?.durationMs ?? 0
   const lines = useMemo(() => {
-    if (lyrics.state !== 'unsynced' || !durationMs || !lyrics.lines.length) return lyrics.lines
-    const step = durationMs / lyrics.lines.length
+    if (lyrics.state !== 'unsynced' || !lyrics.lines.length) return lyrics.lines
+    const step = durationMs / lyrics.lines.length || 3200
     return lyrics.lines.map((line, index) => ({ ...line, timeMs: Math.round(index * step) }))
   }, [lyrics.lines, lyrics.state, durationMs])
-  const wordCues = useMemo(() => buildWordCues(lines, durationMs), [lines, durationMs])
 
-  // Read the clock each frame. Commit cue crossings immediately, including
-  // backwards seeks, while keeping continuous progress updates throttled.
+  const clock = clockRef.current
   useEffect(() => {
-    let frame = 0
-    let lastTime = -1
-    let lastWord = -1
-    let lastLine = -1
-    const tick = () => {
-      const time = clockRef.current!.songTimeMs()
-      const word = activeLineIndex(wordCues, time)
-      const line = activeLineIndex(lines, time)
-      if (word !== lastWord || line !== lastLine || Math.abs(time - lastTime) >= 50 || time < lastTime) {
-        lastTime = time
-        lastWord = word
-        lastLine = line
-        setSongTimeMs(time)
-      }
-      frame = requestAnimationFrame(tick)
-    }
-    tick()
-    return () => cancelAnimationFrame(frame)
-  }, [lines, wordCues, lyrics.offsetMs])
+    let second = -1
+    return clock.subscribe(() => {
+      const time = clock.positionMs()
+      if (second === Math.floor(time / 1000)) return
+      second = Math.floor(time / 1000)
+      setSongTimeMs(time)
+    })
+  }, [clock])
 
   useEffect(() => {
     let cancelled = false
     let detach: (() => void) | undefined
 
     if (!isTauri()) {
-      const startPreview = () => {
-        const sample = { ...previewSnapshot, capturedAtMs: performance.now() }
-        clockRef.current!.ingest(sample)
-        setSnapshot(sample)
-        setLyrics(previewLyrics)
-        setSongTimeMs(0)
-      }
-      startPreview()
-      const loop = window.setInterval(startPreview, previewSnapshot.durationMs)
-      detach = () => window.clearInterval(loop)
+      setSnapshot(clock.preview(previewSnapshot, 0, true))
+      setLyrics(previewLyrics)
     } else {
       void attachPlayback(clockRef.current!, {
         onSnapshot: (next) => {
           if (cancelled) return
           setSnapshot(next)
-          setSongTimeMs(clockRef.current!.songTimeMs())
         },
         onLyrics: (next) => {
           if (!cancelled) setLyrics(next)
@@ -106,7 +83,7 @@ export function usePlayback() {
       cancelled = true
       detach?.()
     }
-  }, [])
+  }, [clock])
 
   const setOffset = useCallback(
     async (offsetMs: number) => {
@@ -116,7 +93,7 @@ export function usePlayback() {
       const clock = clockRef.current!
       if (clock.getSnapshot()?.trackId !== snapshot.trackId) return
       clock.setUserOffsetMs(clamped)
-      setSongTimeMs(clock.songTimeMs())
+
       setLyrics((previous) => ({ ...previous, offsetMs: clamped }))
     },
     [snapshot],
@@ -125,7 +102,7 @@ export function usePlayback() {
   const refreshLyrics = useCallback(async () => {
     if (!snapshot) return
     const payload = await fetchLyrics(snapshot)
-    if (payload) {
+    if (payload && payload.trackId === clock.getSnapshot()?.trackId) {
       clockRef.current!.setUserOffsetMs(payload.offsetMs ?? 0)
       setLyrics(payload)
     }
@@ -133,14 +110,15 @@ export function usePlayback() {
 
   const refreshCandidates = useCallback(async () => {
     if (!snapshot) return
-    setCandidates(await fetchCandidates(snapshot))
+    const next = await fetchCandidates(snapshot)
+    if (snapshot.trackId === clock.getSnapshot()?.trackId) setCandidates(next)
   }, [snapshot])
 
   const chooseCandidate = useCallback(
     async (recordId: number) => {
       if (!snapshot) return
       const payload = await selectCandidate(snapshot.trackId, recordId)
-      if (payload) {
+      if (payload && payload.trackId === clock.getSnapshot()?.trackId) {
         clockRef.current!.setUserOffsetMs(payload.offsetMs ?? 0)
         setLyrics(payload)
       }
@@ -149,12 +127,14 @@ export function usePlayback() {
   )
 
   return {
+    transport: (position: number, playing: boolean, rate: number) => {
+      if (!isTauri()) setSnapshot(clock.preview(previewSnapshot, position, playing, rate))
+    },
     /** Live snapshot from the Rust detector. */
     snapshot,
     /** Normalized lyric payload from the Rust LRCLIB client/cache. */
     lyrics,
     lines,
-    wordCues,
     /** Throttled position for React-rendered UI. */
     songTimeMs,
     /** Use `clock.songTimeMs()` inside the WebGL rAF loop instead. */

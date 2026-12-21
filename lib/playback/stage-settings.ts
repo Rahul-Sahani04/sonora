@@ -25,7 +25,7 @@ export const DEFAULT_STAGE_SETTINGS: StageSettings = {
   font: 'sans',
   fontScale: 1.0,
   motionSpeed: 1.0,
-  syncOffsetMs: -350,
+  syncOffsetMs: 0,
   kineticFill: false,
   showPlayerBar: false,
 }

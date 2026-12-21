@@ -31,5 +31,12 @@ export const previewLyrics: LyricPayload = {
   provider: 'Preview',
   state: 'synced',
   durationMs,
-  lines: phrases.map((text, index) => ({ text, timeMs: index * phraseMs })),
+  // Authored fixture, no audio. Exercise both explicit and estimated cues.
+  lines: phrases.map((text, index) => ({
+    text, timeMs: index * phraseMs,
+    words: index === 0 ? text.split(' ').map((word, i) => ({
+      text: word, startMs: [0, 360, 810, 1080, 2190][i],
+      endMs: [320, 790, 1010, 2170, 2840][i],
+    })) : undefined,
+  })),
 }

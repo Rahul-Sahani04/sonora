@@ -19,14 +19,17 @@ import {
  */
 export async function calibrateClock(clock: PlaybackClock): Promise<number | null> {
   if (!isTauri()) return null
-  const first = await invoke<number>('playback_clock_anchor')
-  const afterFirst = performance.now()
-  const second = await invoke<number>('playback_clock_anchor')
-  const afterSecond = performance.now()
-  // Midpoints cancel most of the IPC round-trip latency.
-  const localMid = (afterFirst + afterSecond) / 2
-  const rustMid = (first + second) / 2
-  const offset = localMid - rustMid
+  let best = Infinity
+  let offset = 0
+  for (let i = 0; i < 3; i++) {
+    const before = performance.now()
+    const anchor = await invoke<number>('playback_clock_anchor')
+    const after = performance.now()
+    if (after - before < best) {
+      best = after - before
+      offset = (before + after) / 2 - anchor
+    }
+  }
   clock.setClockOffsetMs(offset)
   return offset
 }
@@ -49,6 +52,7 @@ export async function attachPlayback(
 ): Promise<() => void> {
   if (!isTauri()) return () => {}
 
+  clock.setSampleHorizon(2250)
   await calibrateClock(clock)
 
   let current: PlaybackSnapshot | null = null
@@ -96,7 +100,15 @@ export async function attachPlayback(
   }
 
   let detached = false
+  const recover = async () => {
+    if (document.hidden) return
+    await calibrateClock(clock)
+    const sample = await readCurrentSnapshot()
+    if (sample && !detached) acceptSnapshot(sample)
+  }
+  document.addEventListener('visibilitychange', recover)
   return () => {
+    document.removeEventListener('visibilitychange', recover)
     if (detached) return
     detached = true
     unlisteners.forEach((unlisten) => unlisten())
