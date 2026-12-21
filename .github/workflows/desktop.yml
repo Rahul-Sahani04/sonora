@@ -46,7 +46,7 @@ jobs:
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           pnpm exec tauri build --target universal-apple-darwin --bundles app --config '{"build":{"beforeBuildCommand":null}}'
           cd src-tauri/target/universal-apple-darwin/release/bundle/macos
-          lipo -verify_arch arm64 x86_64 SONORA.app/Contents/MacOS/sonora
+          lipo SONORA.app/Contents/MacOS/sonora -verify_arch arm64 x86_64
           codesign --force --deep --sign - SONORA.app
           codesign --verify --deep --strict SONORA.app
           ditto -c -k --keepParent SONORA.app "$GITHUB_WORKSPACE/SONORA-macOS-universal.zip"
