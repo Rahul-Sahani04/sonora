@@ -4,6 +4,8 @@
 
 pub mod macos;
 pub mod stub;
+#[cfg(any(target_os = "windows", test))]
+mod smtc;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
