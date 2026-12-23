@@ -209,15 +209,19 @@ export const MotionStage = memo(function MotionStage(props: Props) {
     const media = matchMedia('(prefers-reduced-motion: reduce)')
     const painter = stars ? null : phrasePainter(stage, props, start)
     const render = painter?.render ?? chartPainter(stage, score, start, settings.motionSpeed)
+    // Drive Ink's decorative CSS keyframes from the same capped lyric clock.
+    let scenery: Animation[] = []
     let last = -1
     const draw = (time: number) => {
       if (last === time) return
       last = time
       const current = activeLineIndex(list, time)
       if (current !== index) setCenter(current)
+      for (const animation of scenery) animation.currentTime = time
       render(time, media.matches)
     }
     const refresh = () => {
+      if (theme === 'ink') scenery = stage.getAnimations({ subtree: true })
       painter?.measure()
       last = -1
       draw(clock.songTimeMs())

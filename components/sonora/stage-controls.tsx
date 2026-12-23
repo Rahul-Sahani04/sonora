@@ -209,6 +209,26 @@ export const StageControls = memo(function StageControls({
 
           </>}
           <div className="controls-section">
+            <span className="controls-row-label">Frame rate limit</span>
+            <div className="controls-segmented" role="group" aria-label="Frame rate limit">
+              {([60, 120, 'uncapped'] as const).map(limit => (
+                <button key={limit} type="button"
+                  aria-pressed={settings.frameLimit === limit}
+                  className={`controls-seg-btn ${settings.frameLimit === limit ? 'is-active' : ''}`}
+                  onClick={() => patch('frameLimit', limit)}>
+                  {limit === 'uncapped' ? 'Uncapped' : `${limit} FPS`}
+                </button>
+              ))}
+            </div>
+            <button type="button" role="switch" aria-checked={settings.showFps}
+              className={`controls-toggle ${settings.showFps ? 'is-on' : ''}`}
+              onClick={() => patch('showFps', !settings.showFps)}>
+              <span>Show FPS meter</span>
+              <i className="toggle-pill" aria-hidden="true"><b /></i>
+            </button>
+          </div>
+
+          <div className="controls-section">
             <label className="controls-slider-label">
               <span className="controls-row-label">
                 <span>Edge Glow</span>

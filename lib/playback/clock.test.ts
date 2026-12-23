@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   activeLineIndex,
   activeWordIndex,
@@ -217,5 +217,55 @@ describe('cue progress helpers', () => {
     // Last line runs to the track duration.
     expect(lineProgressAt(lines, 2, 7000, 9000)).toBeCloseTo(0.5)
     expect(lineProgressAt(lines, 9, 7000, 9000)).toBe(0)
+  })
+})
+
+describe('stage frame pacing', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function display() {
+    let tick: FrameRequestCallback
+    let now = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      tick = callback
+      return 1
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const clock = new PlaybackClock({ now: () => now })
+    clock.preview(snapshot(), 0, true)
+    const times: number[] = []
+    const stop = clock.subscribe(time => times.push(time))
+    return { clock, times, stop, frame(ms: number) { now = ms; tick(ms) } }
+  }
+
+  it.each([
+    [120, 60, 60],
+    [144, 60, 60],
+    [144, 120, 120],
+    [240, 120, 120],
+    [60, 120, 60],
+    [144, 'uncapped', 144],
+  ] as const)('on a %i Hz display with limit %s delivers %i updates per second', (hz, limit, expected) => {
+    const { clock, frame, times, stop } = display()
+    clock.setFrameLimit(limit)
+    for (let i = 0; i <= hz; i++) frame(Math.round(i * 10000 / hz) / 10)
+    expect(times).toHaveLength(expected + 1) // Includes the first frame at zero.
+    expect(times.at(-1)).toBe(1000)
+    stop()
+  })
+
+  it('applies changes immediately and skips the backlog after a stall', () => {
+    const { clock, frame, times, stop } = display()
+    clock.setFrameLimit(60)
+    frame(0)
+    frame(8)
+    frame(5000)
+    frame(5008)
+    clock.setFrameLimit('uncapped')
+    frame(5010)
+    frame(5014)
+    expect(times).toEqual([0, 5000, 5010, 5014])
+    stop()
+    expect(cancelAnimationFrame).toHaveBeenCalled()
   })
 })

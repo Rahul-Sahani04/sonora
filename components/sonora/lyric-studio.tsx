@@ -7,6 +7,7 @@ import { loadEmojiIndex } from '@/lib/playback/lyric-accents'
 import { compose } from '@/lib/playback/score'
 import { useAfterglowColors } from './use-afterglow-colors'
 import { Afterglow } from './afterglow'
+import { RecordScenes } from './record-scenes'
 import { MotionStage } from './motion-stage'
 import { MotionDebug } from './motion-debug'
 import {
@@ -21,8 +22,6 @@ import { useStageFullscreen } from './use-stage-fullscreen'
 import { StylePreview } from './style-preview'
 import { GradientSwatches, StageControls } from './stage-controls'
 
-type Theme = StageTheme
-
 const ACCENT_OPTIONS: { id: StageAccent; label: string; swatch: string }[] = [
   { id: 'amber', label: 'Amber glow', swatch: '#ff8a2b' },
   { id: 'gold', label: 'Golden glow', swatch: '#f2c94c' },
@@ -30,12 +29,15 @@ const ACCENT_OPTIONS: { id: StageAccent; label: string; swatch: string }[] = [
   { id: 'rose', label: 'Neon rose', swatch: '#ff5e7f' },
 ]
 
-const themeOptions: { id: Theme; label: string }[] = [
+const themeOptions: { id: StageTheme; label: string }[] = [
   { id: 'constellation', label: 'Star map' },
   { id: 'thread', label: 'Messages' },
   { id: 'kinetic', label: 'Kinetic type' },
   { id: 'ink', label: 'Ink' },
   { id: 'afterglow', label: 'Afterglow' },
+  { id: 'vinyl', label: 'Vinyl' },
+  { id: 'polaroid', label: 'Polaroid' },
+  { id: 'ocean', label: 'Ocean' },
 ]
 
 function formatTime(ms: number) {
@@ -46,7 +48,7 @@ function formatTime(ms: number) {
 export function LyricStudio() {
   // Live Spotify playback + ranked lyrics come from the Rust backend.
   const { snapshot, lyrics, songTimeMs, connected, clock, lines, transport, setOffset } = usePlayback()
-  const [theme, setTheme] = useState<Theme>('constellation')
+  const [theme, setTheme] = useState<StageTheme>('constellation')
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
   const [controlsOpen, setControlsOpen] = useState(false)
   const closeControls = useCallback(() => setControlsOpen(false), [])
@@ -69,6 +71,10 @@ export function LyricStudio() {
   useEffect(() => {
     clock.setGlobalOffsetMs(settings.syncOffsetMs)
   }, [clock, settings.syncOffsetMs])
+
+  useEffect(() => {
+    clock.setFrameLimit(settings.frameLimit)
+  }, [clock, settings.frameLimit])
 
   // Alt+[ / Alt+] nudges lyric timing by 50 ms without opening Customize.
   // Positive offset advances the clock, so lyrics appear earlier: ] = earlier.
@@ -201,7 +207,7 @@ export function LyricStudio() {
 
       <section className="studio" aria-label="Lyric visualizer">
         <div className="viewer">
-          <div className={`stage stage-${theme}`} data-paused={!isPlaying}
+          <div className={`stage stage-${theme}`}
             ref={fullscreen.stage} tabIndex={-1}
             onDoubleClick={fullscreen.toggle}
             onClick={fullscreen.active ? fullscreen.revealExit : undefined}>
@@ -220,10 +226,18 @@ export function LyricStudio() {
             {hasSong && hasLyrics ? (
               theme === 'afterglow'
                 ? <Afterglow key={lyrics.trackId} score={score} clock={clock} settings={settings} />
-                : <MotionStage key={lyrics.trackId + theme} score={score} track={lyrics.trackId}
-                clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
+                : theme === 'vinyl' || theme === 'polaroid' || theme === 'ocean'
+                  ? <RecordScenes key={lyrics.trackId + theme} theme={theme} score={score}
+                    clock={clock} settings={settings} />
+                  : <MotionStage key={lyrics.trackId + theme} score={score} track={lyrics.trackId}
+                    clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
             ) : (
               <StageMessage title={emptyState.title} detail={emptyState.detail} />
+            )}
+            {settings.showFps && (
+              <span className="fps-meter">
+                {isPlaying ? <FpsMeter key={settings.frameLimit} clock={clock} /> : 0} FPS
+              </span>
             )}
             {fullscreen.active && (
               <button type="button" className="stage-collapse" data-visible={fullscreen.showExit}
@@ -252,23 +266,21 @@ export function LyricStudio() {
           <MotionDebug clock={clock} score={score} theme={theme} preview={preview}
             playing={isPlaying} duration={durationMs} transport={transport} />
         )}
-        <div className="mode-bar">
-          <div className="mode-options" role="group" aria-label="Lyric visualization style">
-            {themeOptions.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                aria-label={option.label}
-                aria-pressed={theme === option.id}
-                className={`mode-option ${theme === option.id ? 'is-selected' : ''}`}
-                onClick={() => setTheme(option.id)}
-              >
-                <StylePreview theme={option.id} />
-                <span>{option.id === 'kinetic' ? <>Kinetic<span className="type-suffix"> type</span></> : option.label}</span>
-                {theme === option.id && <Check className="selected-check" size={18} strokeWidth={3} aria-hidden />}
-              </button>
-            ))}
-          </div>
+        <div className="mode-options" role="group" aria-label="Lyric visualization style">
+          {themeOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-label={option.label}
+              aria-pressed={theme === option.id}
+              className={`mode-option ${theme === option.id ? 'is-selected' : ''}`}
+              onClick={() => setTheme(option.id)}
+            >
+              <StylePreview theme={option.id} />
+              <span>{option.id === 'kinetic' ? <>Kinetic<span className="type-suffix"> type</span></> : option.label}</span>
+              {theme === option.id && <Check className="selected-check" size={18} strokeWidth={3} aria-hidden />}
+            </button>
+          ))}
         </div>
       </section>
 
@@ -316,6 +328,30 @@ export function LyricStudio() {
 
     </main>
   )
+}
+
+function FpsMeter({ clock }: { clock: PlaybackClock }) {
+  const [fps, setFps] = useState<number | null>(null)
+  useEffect(() => {
+    let start = -1
+    let previousTime = -1
+    let frames = 0
+    return clock.subscribe((time, frame) => {
+      // A stalled stage skips draws even though the clock still polls.
+      if (start < 0 || frame - start > 1500) {
+        start = frame
+        frames = 0
+      } else if (time !== previousTime) {
+        frames++
+      }
+      previousTime = time
+      if (frame - start < 500) return
+      setFps(Math.round(frames * 1000 / (frame - start)))
+      frames = 0
+      start = frame
+    })
+  }, [clock])
+  return fps ?? '–'
 }
 
 function PreviewSeek({ clock, duration, playing, transport }: {

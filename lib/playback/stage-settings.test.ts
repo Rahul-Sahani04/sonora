@@ -20,10 +20,26 @@ describe('stage settings defaults', () => {
     })
 
     const loaded = loadStageSettings()
+    expect(loaded.frameLimit).toBe('uncapped')
+    expect(loaded.showFps).toBe(false)
     expect(loaded.accent).toBe('rose')
     expect(loaded.syncOffsetMs).toBe(120)
     expect(loaded.kineticFill).toBe(false)
     expect(loaded.showPlayerBar).toBe(false)
+  })
+
+  it.each([60, 120, 'uncapped'] as const)('restores the %s frame limit and FPS meter', frameLimit => {
+    vi.stubGlobal('window', {
+      localStorage: { getItem: () => JSON.stringify({ frameLimit, showFps: true }) },
+    })
+    expect(loadStageSettings()).toMatchObject({ frameLimit, showFps: true })
+  })
+
+  it('ignores malformed frame settings', () => {
+    vi.stubGlobal('window', {
+      localStorage: { getItem: () => JSON.stringify({ frameLimit: -1, showFps: 'false' }) },
+    })
+    expect(loadStageSettings()).toMatchObject({ frameLimit: 'uncapped', showFps: false })
   })
 
   it('restores toggled-on values from storage', () => {

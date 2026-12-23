@@ -1,5 +1,6 @@
 import type { StageAccent } from '@/components/sonora/stage-canvas'
 
+import type { FrameLimit } from './clock'
 import type { Palette } from './afterglow-palette'
 
 export type StageFont = 'sans' | 'editorial' | 'mono'
@@ -16,6 +17,8 @@ export interface StageSettings {
   motionSpeed: number    // 0.6 – 1.6 (multiplier: >1 is faster)
   syncOffsetMs: number   // -2500 – 2500 (negative delays lyrics to match audio output)
   kineticFill: boolean   // gradient karaoke fill sweeping the current Kinetic word
+  frameLimit: FrameLimit
+  showFps: boolean
   showPlayerBar: boolean // developer: bottom song-details/time/progress bar
 }
 
@@ -31,6 +34,8 @@ export const DEFAULT_STAGE_SETTINGS: StageSettings = {
   motionSpeed: 1.0,
   syncOffsetMs: 0,
   kineticFill: false,
+  frameLimit: 'uncapped',
+  showFps: false,
   showPlayerBar: false,
 }
 
@@ -45,6 +50,8 @@ export function loadStageSettings(): StageSettings {
     return {
       ...DEFAULT_STAGE_SETTINGS,
       ...parsed,
+      frameLimit: parsed.frameLimit === 60 || parsed.frameLimit === 120 ? parsed.frameLimit : 'uncapped',
+      showFps: parsed.showFps === true,
       afterglow: Array.isArray(parsed.afterglow) && parsed.afterglow.length === 2 &&
         parsed.afterglow.every(c => /^#[a-f0-9]{6}$/i.test(c)) ? parsed.afterglow : null,
       edgeGlow: clamp(parsed.edgeGlow ?? DEFAULT_STAGE_SETTINGS.edgeGlow, 0, 1.5),

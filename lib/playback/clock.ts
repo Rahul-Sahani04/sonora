@@ -1,5 +1,7 @@
 import type { PlaybackSnapshot } from './types'
 
+export type FrameLimit = 60 | 120 | 'uncapped'
+
 export type SnapReason = 'initial' | 'track' | 'seek' | 'resume' | 'none'
 
 export interface IngestResult {
@@ -33,7 +35,15 @@ export class PlaybackClock {
   private loop = false
   private horizon = Infinity
 
-  /** One sample per display frame, shared by the DOM, background and UI. */
+  private frameInterval = 0
+  private nextFrame: number | null = null
+
+  setFrameLimit(limit: FrameLimit) {
+    this.frameInterval = limit === 'uncapped' ? 0 : 1000 / limit
+    this.nextFrame = null
+  }
+
+  /** One sample per accepted display frame, shared by the DOM, background and UI. */
   subscribe(listener: (time: number, frame: number) => void) {
     this.listeners.add(listener)
     if (!this.frame) this.frame = requestAnimationFrame(this.tick)
@@ -42,12 +52,20 @@ export class PlaybackClock {
       if (!this.listeners.size) {
         cancelAnimationFrame(this.frame)
         this.frame = 0
+        this.nextFrame = null
       }
     }
   }
 
   private tick = (frame: number) => {
     this.frame = requestAnimationFrame(this.tick)
+    if (this.frameInterval) {
+      // Carry fractional deadlines across refreshes (e.g. 60 on 144 Hz).
+      // Allow for rounded rAF timestamps and discard backlog after stalls.
+      const due = this.nextFrame ?? frame
+      if (frame + .5 < due) return
+      this.nextFrame = (frame - due >= this.frameInterval ? frame : due) + this.frameInterval
+    }
     const time = this.songTimeMs()
     for (const listener of this.listeners) listener(time, frame)
   }

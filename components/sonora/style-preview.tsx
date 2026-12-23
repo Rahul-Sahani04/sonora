@@ -5,6 +5,8 @@ const stars = [[23, 50], [76, 24], [124, 49], [172, 20], [217, 38]]
 export function StylePreview({ theme }: { theme: StageTheme }) {
   return <div className={`sample sample-${theme}`} aria-hidden>
     {theme === 'afterglow' ? <div className="sample-moon" /> :
+      theme === 'vinyl' ? <div className="platter"><div className="lp-label" /><div className="spindle" /></div> :
+      theme === 'polaroid' ? <div className="mini-photo" /> :
       <svg viewBox="0 0 240 80">
         {theme === 'constellation' && <>
           <polyline points={stars.join(' ')} fill="none" stroke="#ffe3bb" />
@@ -21,6 +23,13 @@ export function StylePreview({ theme }: { theme: StageTheme }) {
         {theme === 'kinetic' &&
           <text x="120" y="58" textAnchor="middle" transform="rotate(-8 120 40)" fill="currentColor"
             fontSize="62" fontWeight="900" letterSpacing="-5">Aa</text>}
+        {theme === 'ocean' && <>
+          <circle cx="120" cy="36" r="15" fill="#fff5ca" />
+          <path fill="#144879" d="M-80 43H320V94H-80Z" />
+          <path fill="#09244e" stroke="var(--signal)" strokeWidth="2"
+            d="M-80 52Q-20 40 24 51T110 54T188 52T320 48V96H-80Z" />
+          <path stroke="#ffcc86" strokeWidth="2" d="M102 45h36m-29 4h23m-31 5h35m-24 6h20" />
+        </>}
         {theme === 'ink' && <>
           <circle cx="141" cy="39" r="27" fill="#ff552d" />
           <path fill="#142891" d="M-120 56L30 26l24 13 19-5 42 22 48-7 29-17 36 8 27-17 125 25v70h-500Z" />
