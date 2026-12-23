@@ -7,27 +7,20 @@ import { gradients, type Palette } from '@/lib/playback/afterglow-palette'
 import type { StageAccent } from './stage-canvas'
 import {
   DEFAULT_STAGE_SETTINGS,
-  type StageFont,
   type StageSettings,
 } from '@/lib/playback/stage-settings'
 
-interface StageControlsProps {
-  palette?: { colors: Palette; fromCover: boolean }
+import { TypographyPanel, type TypeProps } from './typography-panel'
+
+interface StageControlsProps extends TypeProps {
+  palette?: { key: 'afterglow' | 'aurora' | 'ink'; colors: Palette; fromCover: boolean }
   trackOffset?: number
   onTrackOffset: (offset: number) => Promise<void>
   open: boolean
   onToggle: () => void
   onClose: () => void
-  settings: StageSettings
-  onChange: (next: StageSettings) => void
   accentOptions: { id: StageAccent; label: string; swatch: string }[]
 }
-
-const FONT_OPTIONS: { id: StageFont; label: string }[] = [
-  { id: 'sans', label: 'Sans' },
-  { id: 'editorial', label: 'Serif' },
-  { id: 'mono', label: 'Mono' },
-]
 
 export function GradientSwatches({ selected, onSelect }: {
   selected: Palette | null
@@ -43,7 +36,7 @@ export function GradientSwatches({ selected, onSelect }: {
 }
 
 export const StageControls = memo(function StageControls({
-  palette,
+  palette, fonts, sample,
   trackOffset,
   onTrackOffset,
   open,
@@ -53,6 +46,7 @@ export const StageControls = memo(function StageControls({
   onChange,
   accentOptions,
 }: StageControlsProps) {
+  const [typing, setTyping] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
   const saveTrackOffset = async (offset: number) => {
@@ -81,6 +75,7 @@ export const StageControls = memo(function StageControls({
       if (event.key === 'Escape') closeAndFocus()
     }
     const onPointerDown = (event: PointerEvent) => {
+      if (typing && event.target instanceof Element && event.target.closest('.mode-options, .preview-bar')) return
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
         onClose()
       }
@@ -91,7 +86,7 @@ export const StageControls = memo(function StageControls({
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [open, onClose])
+  }, [open, onClose, typing])
 
   const patch = <K extends keyof StageSettings>(key: K, value: StageSettings[K]) => {
     onChange({ ...settings, [key]: value })
@@ -117,20 +112,26 @@ export const StageControls = memo(function StageControls({
           id="stage-controls-popover"
           className="controls-popover"
           role="dialog"
-          aria-label="Stage appearance and animation controls"
+          aria-label="Customize stage and typography"
         >
           <div className="controls-header">
-            <span>Stage &amp; motion</span>
+            <div className="panel-choices">
+              {['Stage', 'Typography'].map((label, i) => <button type="button" key={label}
+                aria-pressed={typing === Boolean(i)} onClick={e => {
+                  setTyping(Boolean(i))
+                  e.currentTarget.closest('.controls-popover')?.scrollTo(0, 0)
+                }}>{label}</button>)}
+            </div>
             <div className="controls-header-actions">
-              <button
+              {!typing && <button
                 type="button"
                 className="controls-icon-btn"
                 title="Reset defaults"
                 aria-label="Reset defaults"
-                onClick={() => onChange(DEFAULT_STAGE_SETTINGS)}
+                onClick={() => onChange({ ...DEFAULT_STAGE_SETTINGS, theme: settings.theme, typography: settings.typography, presets: settings.presets })}
               >
                 <RotateCcw size={12} />
-              </button>
+              </button>}
               <button
                 type="button"
                 className="controls-icon-btn"
@@ -143,28 +144,29 @@ export const StageControls = memo(function StageControls({
             </div>
           </div>
 
+          {typing ? <TypographyPanel fonts={fonts} sample={sample} settings={settings} onChange={onChange} /> : <>
           {palette ? (
             <div className="controls-section">
               <div className="controls-row-label">
-                <span>Afterglow gradient</span>
-                <span className="controls-value">{settings.afterglow ? 'Manual' : palette.fromCover ? 'Album art' : 'Auto · Neon fallback'}</span>
+                <span>Scene gradient</span>
+                <span className="controls-value">{settings[palette.key] ? 'Manual' : palette.fromCover ? 'Album art' : 'Auto · Default colors'}</span>
               </div>
               <div className="controls-swatches compact-gradients" role="group" aria-label="Gradient presets">
-                <GradientSwatches selected={settings.afterglow} onSelect={colors => patch('afterglow', colors)} />
+                <GradientSwatches selected={settings[palette.key]} onSelect={colors => patch(palette.key, colors)} />
               </div>
               <div className="gradient-picker">
                 {palette.colors.map((color, i) => (
                   <label key={i}>
                     <input type="color" value={color} aria-label={i ? 'End color' : 'Start color'}
-                      onChange={event => patch('afterglow', i
+                      onChange={event => patch(palette.key, i
                         ? [palette.colors[0], event.target.value]
                         : [event.target.value, palette.colors[1]])} />
                     {color}
                   </label>
                 ))}
               </div>
-              <button type="button" className="controls-seg-btn" aria-pressed={!settings.afterglow}
-                onClick={() => patch('afterglow', null)}>Follow album colors</button>
+              <button type="button" className="controls-seg-btn" aria-pressed={!settings[palette.key]}
+                onClick={() => patch(palette.key, null)}>Follow album colors</button>
             </div>
           ) : <>
           <div className="controls-section">
@@ -183,26 +185,6 @@ export const StageControls = memo(function StageControls({
                   style={{ '--swatch-color': opt.swatch } as CSSProperties}
                   onClick={() => patch('accent', opt.id)}
                 />
-              ))}
-            </div>
-          </div>
-
-          <div className="controls-section">
-            <div className="controls-row-label">
-              <span>Font Style</span>
-              <span className="controls-value">{settings.font}</span>
-            </div>
-            <div className="controls-segmented" role="group" aria-label="Lyric font">
-              {FONT_OPTIONS.map((font) => (
-                <button
-                  key={font.id}
-                  type="button"
-                  aria-pressed={settings.font === font.id}
-                  className={`controls-seg-btn ${settings.font === font.id ? 'is-active' : ''}`}
-                  onClick={() => patch('font', font.id)}
-                >
-                  {font.label}
-                </button>
               ))}
             </div>
           </div>
@@ -256,21 +238,6 @@ export const StageControls = memo(function StageControls({
                 step={0.05}
                 value={settings.particles}
                 onChange={(e) => patch('particles', Number(e.target.value))}
-              />
-            </label>
-
-            <label className="controls-slider-label">
-              <span className="controls-row-label">
-                <span>Type Scale</span>
-                <span className="controls-value">{Math.round(settings.fontScale * 100)}%</span>
-              </span>
-              <input
-                type="range"
-                min={0.85}
-                max={1.25}
-                step={0.05}
-                value={settings.fontScale}
-                onChange={(e) => patch('fontScale', Number(e.target.value))}
               />
             </label>
 
@@ -421,6 +388,7 @@ export const StageControls = memo(function StageControls({
               The bottom bar is song details, timings, and the progress rail.
             </span>
           </div>
+          </>}
         </div>
       ) : null}
     </div>

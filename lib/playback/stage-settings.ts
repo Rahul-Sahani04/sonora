@@ -1,19 +1,39 @@
+import { readType, type SceneTypes, type TypePreset } from './typography'
 import type { StageAccent } from '@/components/sonora/stage-canvas'
 
 import type { FrameLimit } from './clock'
 import type { Palette } from './afterglow-palette'
 
-export type StageFont = 'sans' | 'editorial' | 'mono'
+export const themeOptions = [
+  { id: 'constellation', label: 'Star map' },
+  { id: 'thread', label: 'Messages' },
+  { id: 'kinetic', label: 'Kinetic type' },
+  { id: 'ink', label: 'Ink' },
+  { id: 'afterglow', label: 'Afterglow' },
+  { id: 'vinyl', label: 'Vinyl' },
+  { id: 'polaroid', label: 'Polaroid' },
+  { id: 'ocean', label: 'Ocean' },
+  { id: 'aurora', label: 'Aurora' },
+  { id: 'ride', label: 'Night Ride' },
+] as const
+
+export type StageTheme = typeof themeOptions[number]['id']
+
+
 
 export interface StageSettings {
-  afterglow: Palette | null // null follows the current album art
+  theme: StageTheme
+  // Each scene can follow the album cover (null) or hold its own color pair.
+  afterglow: Palette | null
+  aurora: Palette | null
+  ink: Palette | null
   accent: StageAccent
   edgeGlow: number       // 0.0 – 1.5
   particles: number      // 0.0 – 1.5
   showGrid: boolean
   showAccents: boolean   // typographic accents in Kinetic + Maps cards in Messages
-  font: StageFont
-  fontScale: number      // 0.85 – 1.25
+  typography: SceneTypes
+  presets: TypePreset[]
   motionSpeed: number    // 0.6 – 1.6 (multiplier: >1 is faster)
   syncOffsetMs: number   // -2500 – 2500 (negative delays lyrics to match audio output)
   kineticFill: boolean   // gradient karaoke fill sweeping the current Kinetic word
@@ -23,14 +43,17 @@ export interface StageSettings {
 }
 
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
+  theme: 'constellation',
   afterglow: null,
+  aurora: null,
+  ink: null,
   accent: 'amber',
   edgeGlow: 1.0,
   particles: 1.0,
   showGrid: true,
   showAccents: true,
-  font: 'sans',
-  fontScale: 1.0,
+  typography: {},
+  presets: [],
   motionSpeed: 1.0,
   syncOffsetMs: 0,
   kineticFill: false,
@@ -46,17 +69,29 @@ export function loadStageSettings(): StageSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return DEFAULT_STAGE_SETTINGS
-    const parsed = JSON.parse(raw) as Partial<StageSettings>
+    const parsed = JSON.parse(raw) as Partial<StageSettings> & { font?: string; fontScale?: number }
+    const typography: SceneTypes = {}
+    for (const { id } of themeOptions) {
+      const entry = parsed.typography?.[id]
+      if (entry) typography[id] = readType(entry)
+      else if (!parsed.typography && (parsed.font === 'mono' || parsed.font === 'editorial' || (parsed.fontScale ?? 1) !== 1)) {
+        typography[id] = readType({ face: parsed.font, scale: parsed.fontScale })
+      }
+    }
     return {
       ...DEFAULT_STAGE_SETTINGS,
       ...parsed,
+      theme: themeOptions.find(option => option.id === parsed.theme)?.id ?? DEFAULT_STAGE_SETTINGS.theme,
       frameLimit: parsed.frameLimit === 60 || parsed.frameLimit === 120 ? parsed.frameLimit : 'uncapped',
       showFps: parsed.showFps === true,
-      afterglow: Array.isArray(parsed.afterglow) && parsed.afterglow.length === 2 &&
-        parsed.afterglow.every(c => /^#[a-f0-9]{6}$/i.test(c)) ? parsed.afterglow : null,
+      afterglow: readPalette(parsed.afterglow),
+      aurora: readPalette(parsed.aurora),
+      ink: readPalette(parsed.ink),
       edgeGlow: clamp(parsed.edgeGlow ?? DEFAULT_STAGE_SETTINGS.edgeGlow, 0, 1.5),
       particles: clamp(parsed.particles ?? DEFAULT_STAGE_SETTINGS.particles, 0, 1.5),
-      fontScale: clamp(parsed.fontScale ?? DEFAULT_STAGE_SETTINGS.fontScale, 0.85, 1.25),
+      typography,
+      presets: Array.isArray(parsed.presets) ? parsed.presets.flatMap(p =>
+        typeof p?.name === 'string' && p.name.trim() ? [{ name: p.name.slice(0, 40), value: readType(p.value) }] : []) : [],
       motionSpeed: clamp(parsed.motionSpeed ?? DEFAULT_STAGE_SETTINGS.motionSpeed, 0.6, 1.6),
       syncOffsetMs: clamp(parsed.syncOffsetMs ?? DEFAULT_STAGE_SETTINGS.syncOffsetMs, -2500, 2500),
     }
@@ -76,4 +111,10 @@ export function saveStageSettings(settings: StageSettings): void {
 
 function clamp(value: number, min: number, max: number): number {
   return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min
+}
+
+function readPalette(value: unknown): Palette | null {
+  return Array.isArray(value) && value.length === 2 &&
+    value.every(c => typeof c === 'string' && /^#[a-f0-9]{6}$/i.test(c))
+    ? [value[0], value[1]] : null
 }

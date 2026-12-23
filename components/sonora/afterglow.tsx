@@ -4,6 +4,8 @@ import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import { ease, handoff, ramp, smooth, type Phrase, type Score, type Token } from '@/lib/playback/score'
 import type { StageSettings } from '@/lib/playback/stage-settings'
+import { typeFor } from '@/lib/playback/typography'
+import { paintEntrance, wordText } from './word-motion'
 import './afterglow.css'
 
 interface Props {
@@ -39,7 +41,7 @@ function arrange(phrase: Phrase, index: number) {
   return rows
 }
 
-function Composition({ phrase, index, accents }: { phrase: Phrase; index: number; accents: boolean }) {
+function Composition({ phrase, index, accents, animation }: { phrase: Phrase; index: number; accents: boolean; animation: string }) {
   const rows = arrange(phrase, index)
   return <div className="ag-composition" data-index={index} data-look={index % 3}>
     {accents && <svg className="ag-ornament" viewBox="-450 -240 900 480" aria-hidden>
@@ -54,9 +56,9 @@ function Composition({ phrase, index, accents }: { phrase: Phrase; index: number
     {rows.map(({ face, words }, j) => (
       <div key={j} className={`ag-row ag-${face}`} data-face={face}>
         {words.map(word => {
-          const text = face === 'title' ? word.text.toUpperCase() : word.text
-          return <span className="ag-token" key={word.key} data-index={word.index}>
-            <span className="ag-fill">{text}</span>
+          const text = word.text
+          return <span className="ag-token" key={word.key} data-index={word.index} data-hero={word.index === phrase.hero}>
+            <span className="ag-fill">{wordText(text, animation)}</span>
             {face === 'title' && <span className="ag-outline" aria-hidden>{text}</span>}
           </span>
         })}
@@ -78,7 +80,7 @@ function prepare(stage: HTMLElement, score: Score, settings: StageSettings) {
         outline: node.querySelector<HTMLElement>('.ag-outline'),
       }))
       const face = row.dataset.face!
-      return { row, words, face, fit: 1, y: 0, height: 0 }
+      return { row, words, face, fit: 1, width: 0, y: 0, height: 0 }
     })
     const title = rows.find(r => r.face === 'title') ?? rows[0]
     const signature = rows.find(r => r.face === 'script')
@@ -88,24 +90,34 @@ function prepare(stage: HTMLElement, score: Score, settings: StageSettings) {
   })
 
   // Batch reads at mount, font load and resize. Animate in design coordinates.
+  const type = typeFor(settings)
+  let spanWidth = 0
   let scale = 1
   function measure() {
     const width = stage.clientWidth
     const height = stage.clientHeight
     const portrait = height > width
     const span = portrait ? 790 : 980
+    spanWidth = span * .84
     scale = Math.min(width / span, height / 530)
     for (const { rows } of scenes) {
       let extent = 0
       for (const row of rows) {
         const available = span * (row.face === 'script' ? .72 : .84)
-        row.fit = Math.min(settings.fontScale, available / Math.max(1, row.row.offsetWidth))
-        const h = row.face === 'title' ? 182 : row.face === 'script' ? 130 : row.face === 'white' ? 104 : 80
-        row.height = h * Math.min(1.15, Math.max(.38, row.fit))
+        row.fit = Math.min(type.scale, available / Math.max(1, row.row.offsetWidth))
+        row.width = row.row.offsetWidth * row.fit
+        const h = type.face !== 'auto' ? row.row.offsetHeight : row.face === 'title' ? 182 : row.face === 'script' ? 130 : row.face === 'white' ? 104 : 80
+        row.height = h * (type.face === 'auto' ? (type.leading || 100) / 100 : 1) * Math.min(1.15, Math.max(.38, row.fit))
         row.y = extent + row.height / 2
         extent += row.height
       }
-      for (const row of rows) row.y -= extent / 2
+      const shrink = Math.min(1, 455 / Math.max(1, extent))
+      for (const row of rows) {
+        row.y = (row.y - extent / 2) * shrink
+        row.fit *= shrink
+        row.width *= shrink
+        row.height *= shrink
+      }
     }
   }
 
@@ -138,13 +150,14 @@ function prepare(stage: HTMLElement, score: Score, settings: StageSettings) {
       })
       const shift = reduced ? 0 : rows.reduce((offset, row, n) =>
         offset + (n ? row.height * (1 - arrivals[n]) / 2 : 0), 0)
-      rows.forEach(({ row, words, face, fit, y }, n) => {
+      rows.forEach(({ row, words, face, fit, width, y }, n) => {
         const script = face === 'script'
         const big = face === 'title'
-        const tilt = script ? -10 : 0
+        const tilt = script && type.face === 'auto' ? -10 : 0
         const answer = rows[0] === title && rows.length === 3 && signature
-        const x = script ? dir * 56 : answer && n === 1 ? -dir * 102 : 0
-        const lift = script && !answer ? 48 : 0
+        const shiftX = (spanWidth - width) / 2
+        const x = type.align === 'Left' ? -shiftX : type.align === 'Right' ? shiftX : type.align === 'Center' ? 0 : script ? dir * 56 : answer && n === 1 ? -dir * 102 : 0
+        const lift = script && !answer && type.face === 'auto' ? 48 : 0
         const reveal = arrivals[n]
         const outline = big && signature ? arrivals[rows.length - 1] : 0
         const emphasis = big ? 1 - .085 * outline : 1
@@ -152,6 +165,11 @@ function prepare(stage: HTMLElement, score: Score, settings: StageSettings) {
         words.forEach(({ node, word, fill, outline: edge }) => {
           const span = Math.min(script ? 640 : 310, Math.max(100, (word.endMs - word.timeMs) * .78)) / speed
           const p = reduced ? Number(t >= word.timeMs) : ramp(t, word.timeMs - Math.min(95, span * .3), span)
+          if (type.animation !== 'Auto') {
+            paintEntrance(node, word, t, speed, type.animation, reduced)
+            if (edge) edge.style.opacity = '0'
+            return
+          }
           const ink = ease(p)
           node.style.opacity = String(Math.min(1, ink * 1.6))
           if (!p) return
@@ -215,6 +233,6 @@ export const Afterglow = memo(function Afterglow({ score, clock, settings }: Pro
   }, [clock, score, phrases, settings, index])
   return <div className="afterglow" ref={root} aria-live="off">
     {phrases.slice(start, index + 3).map((phrase, n) =>
-      <Composition key={start+n} phrase={phrase} index={start+n} accents={settings.showAccents} />)}
+      <Composition animation={typeFor(settings).animation} key={start+n} phrase={phrase} index={start+n} accents={settings.showAccents} />)}
   </div>
 })

@@ -2,15 +2,18 @@
 
 import { memo, useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import { Color, mix } from 'spectral.js'
 import type { Palette } from '@/lib/playback/afterglow-palette'
 import type { PlaybackClock } from '@/lib/playback/clock'
 import { activeLineIndex } from '@/lib/playback/clock'
 import { point, camera, envelope, type Score } from '@/lib/playback/score'
-import type { RecordScene } from './record-scenes'
+import type { StageTheme } from '@/lib/playback/stage-settings'
+import { NIGHT_RIDE } from './night-ride'
+import { AURORA } from './aurora'
 import { OCEAN } from './ocean'
 import { INK_LANDSCAPE } from './ink-landscape'
 
-export type StageTheme = 'constellation' | 'thread' | 'kinetic' | 'ink' | 'afterglow' | RecordScene
+export type { StageTheme }
 export type StageAccent = 'amber' | 'gold' | 'starlight' | 'rose'
 
 interface StageCanvasProps {
@@ -32,6 +35,8 @@ const THEME_MODE: Record<StageTheme, number> = {
   ink: 3,
   afterglow: 4,
   ocean: 5,
+  aurora: 6,
+  ride: 7,
   vinyl: -1,
   polaroid: -1,
 }
@@ -76,6 +81,7 @@ const BACKDROP_FRAG = /* glsl */ `
   uniform float u_dust;
   uniform vec3 u_inkStart;
   uniform vec3 u_inkEnd;
+  uniform vec3 u_overprint;
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -106,12 +112,22 @@ const BACKDROP_FRAG = /* glsl */ `
 
   ${INK_LANDSCAPE}
   ${OCEAN}
+  ${AURORA}
+  ${NIGHT_RIDE}
 
   void main() {
     vec2 uv = gl_FragCoord.xy / u_resolution.xy;
     vec2 p = uv * 2.0 - 1.0;
     p.x *= u_resolution.x / max(u_resolution.y, 1.0);
 
+    if (u_mode == 7.) {
+      gl_FragColor = vec4(nightRide(uv), 1.);
+      return;
+    }
+    if (u_mode == 6.) {
+      gl_FragColor = vec4(aurora(uv, p), 1.);
+      return;
+    }
     if (u_mode == 5.) {
       gl_FragColor = vec4(ocean(uv, p), 1.);
       return;
@@ -367,6 +383,7 @@ export const StageCanvas = memo(function StageCanvas(props: StageCanvasProps) {
       u_dust: { value: 1 },
       u_inkStart: { value: new THREE.Color() },
       u_inkEnd: { value: new THREE.Color() },
+      u_overprint: { value: new THREE.Vector3() },
     }
     const bgGeo = new THREE.PlaneGeometry(2, 2)
     const bgMat = new THREE.ShaderMaterial({
@@ -433,13 +450,17 @@ export const StageCanvas = memo(function StageCanvas(props: StageCanvasProps) {
 
     renderer.autoClear = false
 
+    let pixelated = false
     const syncSize = () => {
+      pixelated = inputs.current.theme === 'ride'
       const width = Math.max(container.clientWidth, 1)
       const height = Math.max(container.clientHeight, 1)
-      const currentDpr = Math.min(window.devicePixelRatio || 1, 1.5)
+      const currentDpr = pixelated
+        ? 1 / Math.max(1, Math.round(Math.min(width, height) / 200))
+        : Math.min(window.devicePixelRatio || 1, 1.5)
       renderer.setPixelRatio(currentDpr)
       renderer.setSize(width, height, false)
-      bgUniforms.u_resolution.value.set(width * currentDpr, height * currentDpr)
+      renderer.getDrawingBufferSize(bgUniforms.u_resolution.value)
       ptUniforms.u_dpr.value = currentDpr
       ptCamera.aspect = width / height
       ptCamera.updateProjectionMatrix()
@@ -511,8 +532,15 @@ export const StageCanvas = memo(function StageCanvas(props: StageCanvasProps) {
       renderer.render(bgScene, bgCamera)
       if (mode < 3 && particleIntensity > 0) renderer.render(ptScene, ptCamera)
     }
+    let lastPrint: Palette | undefined
     const refresh = () => {
+      if (pixelated !== (inputs.current.theme === 'ride')) syncSize()
       const { gradient } = inputs.current
+      if (inputs.current.theme === 'ink' && gradient !== lastPrint) {
+        const paint = mix([new Color(gradient[0]), .75], [new Color(gradient[1]), .25])
+        bgUniforms.u_overprint.value.set(...paint.sRGB).divideScalar(255)
+        lastPrint = gradient
+      }
       bgUniforms.u_inkStart.value.set(gradient[0]).convertLinearToSRGB()
       bgUniforms.u_inkEnd.value.set(gradient[1]).convertLinearToSRGB()
       lastTime = -1

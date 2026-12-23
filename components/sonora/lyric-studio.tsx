@@ -2,22 +2,28 @@
 
 import { AudioLines, Check, Disc3, Maximize, Minimize, Pause, Play, VolumeX } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { PlaybackClock } from '@/lib/playback/clock'
+import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import { loadEmojiIndex } from '@/lib/playback/lyric-accents'
 import { compose } from '@/lib/playback/score'
-import { useAfterglowColors } from './use-afterglow-colors'
+import { gradients } from '@/lib/playback/afterglow-palette'
+import { printColors, useAfterglowColors } from './use-afterglow-colors'
 import { Afterglow } from './afterglow'
 import { RecordScenes } from './record-scenes'
 import { MotionStage } from './motion-stage'
 import { MotionDebug } from './motion-debug'
 import {
   DEFAULT_STAGE_SETTINGS,
+  themeOptions,
   loadStageSettings,
   saveStageSettings,
   type StageSettings,
 } from '@/lib/playback/stage-settings'
 import { usePlayback } from '@/lib/playback/use-playback'
-import { StageCanvas, type StageAccent, type StageTheme } from './stage-canvas'
+import { useLocalFonts } from './local-fonts'
+import { family, sceneFaces, typeFor } from '@/lib/playback/typography'
+import './fonts.css'
+import './typography.css'
+import { StageCanvas, type StageAccent } from './stage-canvas'
 import { useStageFullscreen } from './use-stage-fullscreen'
 import { StylePreview } from './style-preview'
 import { GradientSwatches, StageControls } from './stage-controls'
@@ -29,17 +35,6 @@ const ACCENT_OPTIONS: { id: StageAccent; label: string; swatch: string }[] = [
   { id: 'rose', label: 'Neon rose', swatch: '#ff5e7f' },
 ]
 
-const themeOptions: { id: StageTheme; label: string }[] = [
-  { id: 'constellation', label: 'Star map' },
-  { id: 'thread', label: 'Messages' },
-  { id: 'kinetic', label: 'Kinetic type' },
-  { id: 'ink', label: 'Ink' },
-  { id: 'afterglow', label: 'Afterglow' },
-  { id: 'vinyl', label: 'Vinyl' },
-  { id: 'polaroid', label: 'Polaroid' },
-  { id: 'ocean', label: 'Ocean' },
-]
-
 function formatTime(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -48,20 +43,24 @@ function formatTime(ms: number) {
 export function LyricStudio() {
   // Live Spotify playback + ranked lyrics come from the Rust backend.
   const { snapshot, lyrics, songTimeMs, connected, clock, lines, transport, setOffset } = usePlayback()
-  const [theme, setTheme] = useState<StageTheme>('constellation')
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
+  const { theme } = settings
+  const fonts = useLocalFonts()
+  const type = typeFor(settings)
+  const face = type.face === 'auto' ? sceneFaces[theme] : type.face
   const [controlsOpen, setControlsOpen] = useState(false)
   const closeControls = useCallback(() => setControlsOpen(false), [])
   const fullscreen = useStageFullscreen(closeControls)
   const [accentsReady, setAccentsReady] = useState(false)
   useEffect(() => {
-    setSettings(loadStageSettings())
+    const saved = { ...loadStageSettings() }
     if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).has('stickers')) {
-      setTheme('kinetic')
+      saved.theme = 'kinetic'
     }
     if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).has('afterglow')) {
-      setTheme('afterglow')
+      saved.theme = 'afterglow'
     }
+    setSettings(saved)
     // The index supplies additional word matches for typography and stickers.
     void loadEmojiIndex().then((loaded) => {
       if (loaded) setAccentsReady(true)
@@ -122,8 +121,9 @@ export function LyricStudio() {
   )
   const hasLyrics = lines.length > 0 && (state === 'synced' || state === 'unsynced')
 
-  const afterglow = theme === 'afterglow'
-  const palette = useAfterglowColors(afterglow && hasSong && snapshot?.spotifyId ? snapshot.trackId : undefined, settings.afterglow)
+  const paletteKey = theme === 'afterglow' || theme === 'aurora' || theme === 'ink' ? theme : null
+  const manual = paletteKey ? settings[paletteKey] : null
+  const palette = useAfterglowColors(paletteKey && hasSong && snapshot?.spotifyId ? snapshot.trackId : undefined, manual, theme === 'ink')
   const emptyState = describeState(connected, snapshot?.status, state, lyrics.message, snapshot)
   const isPlaying = Boolean(snapshot?.isPlaying)
   const statusLabel = preview ? 'Motion preview' : !connected
@@ -141,10 +141,25 @@ export function LyricStudio() {
       className="sonora-shell"
       data-fullscreen={fullscreen.active}
       data-accent={settings.accent}
-      data-font={settings.font}
+      data-font={type.face === 'auto' ? 'sans' : type.face}
+      data-effect={type.effect}
+      data-animation={type.animation}
+      data-align={type.align}
+      data-emphasis={type.emphasis !== 'auto'}
+      data-leading={type.leading || undefined}
+      data-custom={type.face !== 'auto' || theme !== 'afterglow'}
       data-show-grid={settings.showGrid ? 'true' : 'false'}
       style={{
-        '--lyric-scale': settings.fontScale,
+        '--lyric-scale': type.scale,
+        '--type-face': family(face),
+        '--type-accent': type.emphasis !== 'auto' ? family(type.emphasis) : undefined,
+        '--type-weight': type.weight || undefined,
+        '--type-align': type.align === 'Auto' ? undefined : type.align.toLowerCase(),
+        '--type-space': type.tracking ? type.tracking / 100 + 'em' : undefined,
+        '--type-height': type.leading ? type.leading / 100 : undefined,
+        '--type-case': type.casing === 'Auto' ? undefined : type.casing === 'Original' ? 'none' : type.casing.toLowerCase(),
+        '--type-style': type.style === 'Auto' ? (type.face === 'auto' ? undefined : 'normal') : type.style === 'Italic' ? 'italic' : 'normal',
+        '--type-axes': face === 'flex' ? `"wdth" ${type.width}, "slnt" ${-type.slant || (type.style === 'Italic' ? -10 : 0)}` : undefined,
         '--motion-speed': settings.motionSpeed,
         '--ink-start': palette.colors[0],
         '--ink-end': palette.colors[1],
@@ -161,16 +176,16 @@ export function LyricStudio() {
             : connected ? 'Waiting for Spotify' : 'Desktop app required'}</div>
         </div>
         <div className="mode-tools">
-          {afterglow ? (
-            <div className="accent-swatches" role="group" aria-label="Afterglow gradient">
+          {paletteKey ? (
+            <div className="accent-swatches" role="group" aria-label="Scene gradient">
               <button type="button" className="cover-color" aria-label="Use album colors"
                 title={palette.fromCover ? 'Using album colors' : 'Use album colors when available'}
-                aria-pressed={!settings.afterglow}
-                onClick={() => updateSettings({ ...settings, afterglow: null })}>
+                aria-pressed={!manual}
+                onClick={() => updateSettings({ ...settings, [paletteKey]: null })}>
                 <Disc3 size={16} /> Auto
               </button>
-              <GradientSwatches selected={settings.afterglow}
-                onSelect={afterglow => updateSettings({ ...settings, afterglow })} />
+              <GradientSwatches selected={manual}
+                onSelect={colors => updateSettings({ ...settings, [paletteKey]: colors })} />
             </div>
           ) : <div className="accent-swatches" role="group" aria-label="Stage glow color">
             {ACCENT_OPTIONS.map((opt) => (
@@ -186,13 +201,14 @@ export function LyricStudio() {
             ))}
           </div>}
           <StageControls
-            palette={afterglow ? palette : undefined}
-            key={lyrics.trackId}
+            palette={paletteKey ? { ...palette, key: paletteKey } : undefined}
+            fonts={fonts}
+            sample={score.phrases[Math.max(0, activeLineIndex(score.phrases, songTimeMs))]?.text || 'We left the lights on'}
             trackOffset={connected && hasLyrics ? lyrics.offsetMs : undefined}
             onTrackOffset={setOffset}
             open={controlsOpen}
             onToggle={() => setControlsOpen((prev) => !prev)}
-            onClose={() => setControlsOpen(false)}
+            onClose={closeControls}
             settings={settings}
             onChange={updateSettings}
             accentOptions={ACCENT_OPTIONS}
@@ -225,11 +241,11 @@ export function LyricStudio() {
             <div className="stage-grid" aria-hidden="true" />
             {hasSong && hasLyrics ? (
               theme === 'afterglow'
-                ? <Afterglow key={lyrics.trackId} score={score} clock={clock} settings={settings} />
-                : theme === 'vinyl' || theme === 'polaroid' || theme === 'ocean'
-                  ? <RecordScenes key={lyrics.trackId + theme} theme={theme} score={score}
+                ? <Afterglow key={lyrics.trackId + type.animation} score={score} clock={clock} settings={settings} />
+                : theme === 'vinyl' || theme === 'polaroid' || theme === 'ocean' || theme === 'ride' || theme === 'aurora'
+                  ? <RecordScenes key={lyrics.trackId + theme + type.animation} theme={theme} score={score}
                     clock={clock} settings={settings} />
-                  : <MotionStage key={lyrics.trackId + theme} score={score} track={lyrics.trackId}
+                  : <MotionStage key={lyrics.trackId + theme + type.animation} score={score} track={lyrics.trackId}
                     clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
             ) : (
               <StageMessage title={emptyState.title} detail={emptyState.detail} />
@@ -267,16 +283,31 @@ export function LyricStudio() {
             playing={isPlaying} duration={durationMs} transport={transport} />
         )}
         <div className="mode-options" role="group" aria-label="Lyric visualization style">
-          {themeOptions.map((option) => (
+          {themeOptions.map((option, index) => (
             <button
               key={option.id}
               type="button"
               aria-label={option.label}
               aria-pressed={theme === option.id}
               className={`mode-option ${theme === option.id ? 'is-selected' : ''}`}
-              onClick={() => setTheme(option.id)}
+              onKeyDown={event => {
+                if (event.altKey || event.metaKey || event.ctrlKey) return
+                const count = themeOptions.length
+                const next = event.key === 'ArrowRight' ? (index + 1) % count
+                  : event.key === 'ArrowLeft' ? (index + count - 1) % count
+                  : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : null
+                if (next === null) return
+                event.preventDefault()
+                const target = event.currentTarget.parentElement?.querySelectorAll('button')[next]
+                target?.focus()
+                target?.click()
+              }}
+              onClick={() => updateSettings({ ...settings, theme: option.id })}
             >
-              <StylePreview theme={option.id} />
+              <StylePreview theme={option.id} colors={
+                option.id === 'aurora' ? settings.aurora ?? palette.art ?? gradients[0].colors
+                  : option.id === 'ink' ? settings.ink ?? palette.art ?? printColors : undefined
+              } />
               <span>{option.id === 'kinetic' ? <>Kinetic<span className="type-suffix"> type</span></> : option.label}</span>
               {theme === option.id && <Check className="selected-check" size={18} strokeWidth={3} aria-hidden />}
             </button>

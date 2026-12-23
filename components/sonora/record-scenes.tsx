@@ -4,9 +4,11 @@ import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import { ease, ramp, type Phrase, type Score } from '@/lib/playback/score'
 import type { StageSettings } from '@/lib/playback/stage-settings'
+import { typeFor } from '@/lib/playback/typography'
+import { paintEntrance, wordText } from './word-motion'
 import './record-scenes.css'
 
-export type RecordScene = 'vinyl' | 'polaroid' | 'ocean'
+export type RecordScene = 'vinyl' | 'polaroid' | 'ocean' | 'ride' | 'aurora'
 
 interface Props {
   theme: RecordScene
@@ -47,13 +49,15 @@ function Print({ photo, children }: { photo: number; children?: React.ReactNode 
 }
 
 function paintWords(
-  words: HTMLElement[], phrase: Phrase, time: number, speed: number, still: boolean, handwritten: boolean,
+  words: HTMLElement[], phrase: Phrase, time: number, speed: number, still: boolean, handwritten: boolean, animation: string,
 ) {
   words.forEach((el, i) => {
     const word = phrase.words[i]
     const span = Math.min(210 / speed, word.endMs - word.timeMs)
     const reveal = still ? Number(time >= word.timeMs) : ease(ramp(time, word.timeMs, span))
-    if (handwritten) {
+    if (animation !== 'Auto') {
+      paintEntrance(el, word, time, speed, animation, still)
+    } else if (handwritten) {
       el.style.clipPath = `inset(-20% ${105 - reveal * 110}% -20% -5%)`
     } else {
       el.style.opacity = String(.42 + .58 * reveal)
@@ -67,7 +71,8 @@ function paintWords(
 // Keep only the active phrase and its immediate context in the DOM. All
 // continuous motion is sampled from the same clock, including paused seeks.
 export const RecordScenes = memo(function RecordScenes({ theme, score, clock, settings }: Props) {
-  const { motionSpeed: speed, fontScale, font } = settings
+  const { motionSpeed: speed } = settings
+  const type = typeFor(settings)
   const root = useRef<HTMLDivElement>(null)
   const { phrases, tokens } = score
   const [index, setIndex] = useState(() => activeLineIndex(phrases, clock.songTimeMs()))
@@ -86,7 +91,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, score, clock, se
       const portrait = stage.clientWidth < stage.clientHeight * 1.1
       const height = theme === 'polaroid'
         ? line.parentElement!.clientHeight * .20
-        : stage.clientHeight * (theme === 'ocean' ? .29 : portrait ? .25 : .58)
+        : stage.clientHeight * (theme !== 'vinyl' ? .29 : portrait ? .25 : .58)
       line.style.fontSize = ''
       let size = parseFloat(getComputedStyle(line).fontSize)
       for (let step = 0; step < 5 && line.offsetHeight > height; step++) {
@@ -99,7 +104,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, score, clock, se
     fit()
     void document.fonts.ready.then(fit)
     return () => observer.disconnect()
-  }, [current, font, fontScale, theme])
+  }, [current, type, theme])
 
   useLayoutEffect(() => {
     const stage = root.current!
@@ -137,7 +142,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, score, clock, se
         line.style.transform = `translateY(${(1 - enter) * 24}%)`
       }
       line.style.opacity = String((.6 + .4 * enter) * (1 - leave))
-      paintWords(words, current, time, speed, still, theme === 'polaroid')
+      paintWords(words, current, time, speed, still, theme === 'polaroid', type.animation)
     }
     const refresh = () => {
       last = -1
@@ -154,10 +159,10 @@ export const RecordScenes = memo(function RecordScenes({ theme, score, clock, se
       motion.removeEventListener('change', refresh)
       stop()
     }
-  }, [clock, current, phrases, tokens, index, speed, theme])
+  }, [clock, current, phrases, tokens, index, speed, theme, type.animation])
 
   const line = current && <div className="scene-line" dir="auto" key={index}>
-    {current.words.map(word => <span className="scene-word" key={word.key}>{word.text}</span>)}
+    {current.words.map(word => <span className="scene-word" data-hero={word.index === current.hero} key={word.key}>{wordText(word.text, type.animation)}</span>)}
   </div>
   return <div className={`record-scene scene-${theme}`} ref={root}>
     {theme === 'vinyl' && <>
@@ -173,6 +178,6 @@ export const RecordScenes = memo(function RecordScenes({ theme, score, clock, se
       <Print photo={photograph(phrases, index + 1)} />
       <Print key={index} photo={photograph(phrases, index)}>{line}</Print>
     </div>}
-    {theme === 'ocean' && line}
+    {theme !== 'vinyl' && theme !== 'polaroid' && line}
   </div>
 })

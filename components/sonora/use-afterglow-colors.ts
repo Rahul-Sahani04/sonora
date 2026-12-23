@@ -22,7 +22,9 @@ async function sampleCover(trackId: string) {
   }
 }
 
-export function useAfterglowColors(trackId: string | undefined, manual: Palette | null) {
+export const printColors: Palette = ['#1952fa', '#ff401c']
+
+export function useAfterglowColors(trackId: string | undefined, manual: Palette | null, ink: boolean) {
   const [sample, setSample] = useState<{ trackId: string; colors: Palette | null }>()
   useEffect(() => {
     if (!trackId || manual || !isTauri() || sample?.trackId === trackId) return
@@ -33,5 +35,5 @@ export function useAfterglowColors(trackId: string | undefined, manual: Palette 
     return () => { current = false }
   }, [trackId, manual, sample?.trackId])
   const art = sample && sample.trackId === trackId ? sample.colors : null
-  return { colors: manual ?? art ?? gradients[0].colors, fromCover: !!art && !manual }
+  return { art, colors: manual ?? art ?? (ink ? printColors : gradients[0].colors), fromCover: !!art && !manual }
 }

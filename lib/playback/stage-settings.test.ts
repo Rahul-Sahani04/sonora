@@ -35,6 +35,23 @@ describe('stage settings defaults', () => {
     expect(loadStageSettings()).toMatchObject({ frameLimit, showFps: true })
   })
 
+  it('restores the selected scene and keeps its pigments independent', () => {
+    const stored = {
+      theme: 'aurora',
+      aurora: ['#72fbb0', '#060afe'],
+      ink: ['#231cff', '#fef800'],
+      afterglow: null,
+    }
+    vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify(stored) } })
+    expect(loadStageSettings()).toMatchObject(stored)
+  })
+
+  it('discards obsolete scene names and invalid pigment pairs', () => {
+    const stored = { theme: 'removed', ink: [null, '#fef800'], aurora: ['#fff'] }
+    vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify(stored) } })
+    expect(loadStageSettings()).toMatchObject({ theme: 'constellation', ink: null, aurora: null })
+  })
+
   it('ignores malformed frame settings', () => {
     vi.stubGlobal('window', {
       localStorage: { getItem: () => JSON.stringify({ frameLimit: -1, showFps: 'false' }) },

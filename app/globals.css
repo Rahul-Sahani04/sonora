@@ -931,7 +931,7 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
 /* Visualization picker */
 .studio .mode-options {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   width: 100%;
   gap: 10px;
   align-items: center;
@@ -989,7 +989,7 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
   background: radial-gradient(ellipse at bottom, color-mix(in srgb, var(--signal) 38%, #100c0b), #160f10);
   color: var(--signal);
 }
-.sample-ink { background: linear-gradient(#174ad8, #7c95ed); }
+.sample-ink { background: linear-gradient(transparent, #ffffff52); }
 .sample-afterglow { background: radial-gradient(ellipse at center, #553963, #201633 54%, #0e0c19); }
 .sample-moon {
   height: 76%;
@@ -999,8 +999,8 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
     url('/afterglow/moon.jpg') center / auto 150%;
   box-shadow: -4px -4px 25px #fa9bef54;
 }
-@media (max-width: 950px) {
-  .studio .mode-options { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; }
+@media (max-width: 1120px) {
+  .studio .mode-options { grid-template-columns: repeat(5, minmax(0,1fr)); gap: 6px; }
   .mode-options .mode-option { font-size: 12px; padding-bottom: 6px; gap: 0; }
   .sample { height: clamp(42px, 6dvh, 60px); }
 }
@@ -1008,8 +1008,8 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
 @media (max-width: 950px) and (max-height: 700px) {
   .viewer .stage { min-height: 310px; }
 }
-@media (max-width: 360px) {
-  .mode-options .mode-option { font-size: 10px; }
+@media (max-width: 480px) {
+  .mode-options .mode-option { font-size: clamp(9px, 2.65vw, 12px); }
 }
 @media (max-width: 540px) { .topbar { gap: 8px; } }
 @media (max-width: 1050px) {
@@ -1038,8 +1038,14 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
 @media (min-width: 1051px) {
   .compact-gradients { display: none; }
 }
-@media (max-width: 410px) {
+@media (max-width: 480px) {
   .type-suffix { display: none; }
 }
 
 .beacon[data-above=true] span { translate: -50% -115%; }
+
+@media (max-width: 360px) {
+  .sonora-shell { width: calc(100% - 16px); }
+  .studio .mode-options { gap: 4px; }
+  .mode-options .mode-option { font-size: 9px; }
+}

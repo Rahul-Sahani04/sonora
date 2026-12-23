@@ -12,7 +12,7 @@ const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono'
 
 export const metadata: Metadata = {
   title: 'SONORA — Lyrics in motion',
-  description: 'Eight cinematic ways to see your favorite lyrics move with the music.',
+  description: 'Ten cinematic ways to see your favorite lyrics move with the music.',
   generator: 'v0.app',
   icons: {
     icon: [
@@ -50,7 +50,7 @@ export default function RootLayout({
     <html lang="en" className={`bg-background ${geistSans.variable} ${geistMono.variable} ${inter.variable} ${instrument.variable}`}>
       <body className="font-sans antialiased">
         {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {process.env.VERCEL === '1' && <Analytics />}
       </body>
     </html>
   )

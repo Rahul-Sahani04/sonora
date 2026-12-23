@@ -6,6 +6,8 @@ import { camera, ease, handoff, point, ramp, smooth, type Phrase, type Score, ty
 import { detectLocationPlace } from '@/lib/playback/lyric-accents'
 import { planAccents, stickerPose } from '@/lib/playback/stickers'
 import type { StageSettings } from '@/lib/playback/stage-settings'
+import { typeFor } from '@/lib/playback/typography'
+import { paintEntrance, wordText } from './word-motion'
 import type { StageTheme } from './stage-canvas'
 
 interface Props {
@@ -29,7 +31,7 @@ function reveal(word: Token, t: number, speed: number, reduced: boolean) {
   return ease(ramp(t, word.timeMs - span * .31, span))
 }
 
-function Star({ word }: { word: Token }) {
+function Star({ word, hero, animation }: { word: Token; hero: boolean; animation: string }) {
   const [x, y] = point(word.index)
   const [a, b] = point(Math.max(0, word.index - 1))
   return <>
@@ -39,7 +41,7 @@ function Star({ word }: { word: Token }) {
     </svg>
     <div className="beacon" data-above={y < 30} style={{ left: x + '%', top: y + '%' }}>
       <i>✦</i>
-      <span style={{ fontSize: Math.min(3.7, 30 / word.text.length) + 'em' }}>{word.text}</span>
+      <span data-hero={hero} style={{ fontSize: Math.min(3.7, 30 / word.text.length) + 'em' }}>{wordText(word.text, animation)}</span>
     </div>
   </>
 }
@@ -58,7 +60,7 @@ function phraseView(phrase: Phrase, i: number, { theme, settings }: Props,
   return <div key={i} className={layout} data-right={right} data-layout={i % 3}
     style={chat ? undefined : { fontSize: `calc(min(${size}cqw, ${ink ? 8 : 16}cqh) * var(--lyric-scale))` }}>
     {place && <div className="location-map" aria-hidden><div className="map-water" /><div className="map-pin">•</div></div>}
-    <div className="typeset">
+    <div className="typeset" dir="auto">
       {words.map((w, j) => {
         const sticker = stickers?.get(w.index)
         const next = words[j + 1]
@@ -69,8 +71,8 @@ function phraseView(phrase: Phrase, i: number, { theme, settings }: Props,
               : <span className="native-sticker">{sticker.emoji}</span>}
             {sticker.asset === 'wilted_flower' && <i />}
           </span>}
-          <span className="glyph-window"><span className="glyph">{w.text}
-            {settings.kineticFill && theme === 'kinetic' && <span aria-hidden className="wash">{w.text}</span>}
+          <span className="glyph-window"><span className="glyph">{wordText(w.text, typeFor(settings).animation)}
+            {settings.kineticFill && typeFor(settings).animation === 'Auto' && theme === 'kinetic' && <span aria-hidden className="wash">{w.text}</span>}
           </span></span>
         </span>
       })}
@@ -83,8 +85,9 @@ function phraseView(phrase: Phrase, i: number, { theme, settings }: Props,
   </div>
 }
 
-function chartPainter(root: HTMLElement, score: Score, start: number, speed: number) {
+function chartPainter(root: HTMLElement, score: Score, start: number, speed: number, motion: string) {
   const nodes = Array.from(root.querySelectorAll<HTMLElement>('.beacon'))
+  const labels = root.querySelectorAll<HTMLElement>('.beacon span')
   const beams = root.querySelectorAll('svg')
   return (t: number, reduced: boolean) => {
     const current = activeLineIndex(score.tokens, t)
@@ -102,6 +105,7 @@ function chartPainter(root: HTMLElement, score: Score, start: number, speed: num
       const trail = Math.max(0, 1 - Math.max(0, age - 1 + advance) / 6)
       const opacity = entry * (.74 * trail + .26 * focus) * (1 - .8 * smooth(ramp(t, w.endMs + 1900, 1100)))
       paint(node, opacity, `scale(${.52 + .48 * focus})`)
+      if (motion !== 'Auto') paintEntrance(labels[n], w, t, speed, motion, reduced)
       const beam = beams[n]
       const draw = reduced ? entry : ease(ramp(t, w.timeMs - 110 / speed, 310 / speed))
       const gap = i && w.timeMs - score.tokens[i - 1].endMs > 1900
@@ -115,6 +119,7 @@ function phrasePainter(root: HTMLElement, props: Props, start: number) {
   const { score: { phrases }, settings: { motionSpeed: speed }, theme } = props
   const chat = theme === 'thread'
   const ink = theme === 'ink'
+  const motion = typeFor(props.settings).animation
   const rows = Array.from(root.querySelectorAll<HTMLElement>('.reply,.print,.verse')).map((el, n) => {
     const i = start + n
     const glyphs = Array.from(el.querySelectorAll<HTMLElement>('.glyph')).map(glyph =>
@@ -183,7 +188,8 @@ function phrasePainter(root: HTMLElement, props: Props, start: number) {
         const lead = word.index === phrase.hero
         const x = chat || ink || lead ? 0 : side * (1 - p) * 36
         const y = (1 - p) * (chat ? 24 : ink ? 42 : lead ? 95 : 56)
-        paint(glyph, Math.min(1, p * 1.6), `translate(${x}%,${y}%)`)
+        if (motion !== 'Auto') paintEntrance(glyph, word, t, speed, motion, reduced)
+        else paint(glyph, Math.min(1, p * 1.6), `translate(${x}%,${y}%)`)
         if (wash) wash.style.clipPath = `inset(0 ${100 - finish * 100}% 0 0)`
       })
     }
@@ -199,6 +205,7 @@ export const MotionStage = memo(function MotionStage(props: Props) {
     if (!settings.showAccents || (theme !== 'kinetic' && theme !== 'thread')) return []
     return planAccents(score.phrases, props.track, theme === 'thread')
   }, [score, props.track, props.accentsReady, settings.showAccents, theme])
+  const heroes = useMemo(() => new Set(score.phrases.map(p => p.hero)), [score])
   const list = stars ? score.tokens : score.phrases
   const [center, setCenter] = useState(() => activeLineIndex(list, clock.songTimeMs()))
   const index = Math.min(center, list.length - 1)
@@ -208,7 +215,7 @@ export const MotionStage = memo(function MotionStage(props: Props) {
     const stage = root.current!
     const media = matchMedia('(prefers-reduced-motion: reduce)')
     const painter = stars ? null : phrasePainter(stage, props, start)
-    const render = painter?.render ?? chartPainter(stage, score, start, settings.motionSpeed)
+    const render = painter?.render ?? chartPainter(stage, score, start, settings.motionSpeed, typeFor(settings).animation)
     // Drive Ink's decorative CSS keyframes from the same capped lyric clock.
     let scenery: Animation[] = []
     let last = -1
@@ -240,7 +247,7 @@ export const MotionStage = memo(function MotionStage(props: Props) {
   const water = /\b(sea|ocean|river|sail|shore|tide|waves?|water)\b/i.test(score.phrases[index]?.text ?? '')
   return <div className="score" ref={root} aria-live="off">
     {theme === 'ink' && (water ? <div className="ink-boat" /> : <div className="ink-flight"><i /><i /><i /></div>)}
-    {stars ? score.tokens.slice(start, end).map(word => <Star key={word.key} word={word} />)
+    {stars ? score.tokens.slice(start, end).map(word => <Star animation={typeFor(settings).animation} key={word.key} hero={heroes.has(word.index)} word={word} />)
       : score.phrases.slice(start, end).map((phrase, n) => phraseView(phrase, start + n, props, accents[start + n]))}
   </div>
 })
