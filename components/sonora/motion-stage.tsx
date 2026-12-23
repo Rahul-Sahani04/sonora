@@ -37,7 +37,7 @@ function Star({ word }: { word: Token }) {
       style={{ transformOrigin: a + '% ' + b + '%' }} aria-hidden>
       <line x1={a} y1={b} x2={x} y2={y} />
     </svg>
-    <div className="beacon" style={{ left: x + '%', top: y + '%' }}>
+    <div className="beacon" data-above={y < 30} style={{ left: x + '%', top: y + '%' }}>
       <i>✦</i>
       <span style={{ fontSize: Math.min(3.7, 30 / word.text.length) + 'em' }}>{word.text}</span>
     </div>
@@ -100,12 +100,12 @@ function chartPainter(root: HTMLElement, score: Score, start: number, speed: num
       const age = current - i
       const advance = reduced || current < 0 ? 1 : smooth(ramp(t, score.tokens[current].timeMs, 250 / speed))
       const trail = Math.max(0, 1 - Math.max(0, age - 1 + advance) / 6)
-      const opacity = entry * (.48 * trail + .52 * focus) * (1 - .86 * smooth(ramp(t, w.endMs + 1000, 900)))
-      paint(node, opacity, `scale(${.47 + .53 * focus})`)
+      const opacity = entry * (.74 * trail + .26 * focus) * (1 - .8 * smooth(ramp(t, w.endMs + 1900, 1100)))
+      paint(node, opacity, `scale(${.52 + .48 * focus})`)
       const beam = beams[n]
       const draw = reduced ? entry : ease(ramp(t, w.timeMs - 110 / speed, 310 / speed))
       const gap = i && w.timeMs - score.tokens[i - 1].endMs > 1900
-      const light = i && !gap ? trail * (.29 + .4 * focus) * (1 - smooth(ramp(t, w.endMs + 1200, 1600))) : 0
+      const light = i && !gap ? trail * (.55 + .3 * focus) * (1 - smooth(ramp(t, w.endMs + 2000, 1600))) : 0
       paint(beam, light, `scale(${draw})`)
     })
   }

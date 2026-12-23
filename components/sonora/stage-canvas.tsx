@@ -145,13 +145,20 @@ const BACKDROP_FRAG = /* glsl */ `
     vec3 signalCol = u_accent;
     vec3 warmCol = mix(u_accent, vec3(0.95, 0.78, 0.45), 0.45);
 
-    // Mode 0: Constellation — deep celestial nebula + radial cue ripple
-    vec2 q0 = vec2(fbm(p * 1.15 + t * 0.35), fbm(p * 1.15 + vec2(5.2, 1.3) - t * 0.25));
-    float neb = fbm(p * 1.4 + 2.4 * q0 + t * 0.15);
-    float ring = exp(-pow((radial - (1.0 - u_pulse) * 1.45) * 6.5, 2.0)) * u_pulse * 0.22;
-    vec3 col0 = baseCol
-      + signalCol * (smoothstep(0.32, 0.92, neb) * 0.095 + ring * 0.75)
-      + warmCol * (smoothstep(0.45, 0.95, q0.x) * 0.055 + ring * 0.25);
+    // A drifting band of dust behind the lyric path, with fine stationary stars.
+    vec2 sky = p + vec2(.035 * t, 0.);
+    float clouds = fbm(sky * 2.4);
+    float detail = fbm(sky * 6. + 3. * clouds);
+    float band = p.y - .44 * p.x + (clouds - .5) * .86;
+    float haze = exp(-2.8 * band * band) * (.18 + detail * detail);
+    vec3 col0 = vec3(.018,.024,.063) + vec3(.15,.24,.49) * haze;
+    col0 += mix(vec3(.58,.33,.49), signalCol, .52)
+      * smoothstep(.44,.86,detail) * exp(-7. * band * band) * (.32 + .12 * u_pulse);
+    vec2 grid = gl_FragCoord.xy / 12.;
+    float seed = hash(floor(grid));
+    float d = length(fract(grid) - vec2(.1 + .8 * seed, .1 + .8 * fract(seed * 57.)));
+    col0 += (1. - smoothstep(.0,.082,d)) * (.18 + .58 * seed) * (.42 + haze) * u_dust;
+    col0 += (hash(gl_FragCoord.xy) - .5) * .036;
 
     // Mode 1: Messages — intimate late-night silk bokeh & warm-indigo bloom
     vec2 drift1 = vec2(sin(t * 0.7) * 0.25, cos(t * 0.5) * 0.18);
@@ -190,7 +197,7 @@ const BACKDROP_FRAG = /* glsl */ `
     float rimSoft = exp(-edgeDist * (7.5 - u_pulse * 2.2)) * (0.45 + 0.55 * edgeWave);
     float beatBoost = (0.42 + u_pulse * 0.72 + 0.14 * u_playing) * u_edgeGlow;
     vec3 rimCol = mix(signalCol, warmCol, edgeWave * 0.5);
-    col += rimCol * (rimTight * 0.52 + rimSoft * 0.24) * beatBoost * .42;
+    col += rimCol * (rimTight * 0.52 + rimSoft * 0.24) * beatBoost * mix(.42, .12, w0);
 
     if (u_mode > 2.) col = mix(col, landscape(uv, p), smoothstep(2., 3., u_mode));
     gl_FragColor = vec4(col, 1.0);
@@ -277,7 +284,7 @@ const PARTICLES_VERT = /* glsl */ `
     vec4 mvPosition = modelViewMatrix * vec4(finalPos, 1.0);
     float twinkle = 0.55 + 0.45 * sin(u_time * (1.2 + aSeed * 2.2) + aSeed * 20.0);
 
-    float modeSize = mix(1.0, 2.2, w1); // larger soft bokeh in thread mode
+    float modeSize = mix(1.0 - .38 * w0, 2.2, w1); // larger soft bokeh in thread mode
     float pulseBoost = 1.0 + u_pulse * 0.42;
     gl_PointSize = clamp(aSize * modeSize * pulseBoost * u_dpr * (8.5 / max(-mvPosition.z, 1.0)), 1.5, 28.0);
     gl_Position = projectionMatrix * mvPosition;
@@ -286,7 +293,7 @@ const PARTICLES_VERT = /* glsl */ `
     vAlpha = twinkle * modeAlpha * (0.8 + u_pulse * 0.35) * u_particleGlow * (1. - smoothstep(2., 3., u_mode));
     vColorMix = aColorMix;
     vSoftness = mix(0.45, 0.12, w1);
-    vAccent = u_accent;
+    vAccent = mix(u_accent, vec3(.84,.89,1.), w0 * step(.36, aSeed));
   }
 `
 

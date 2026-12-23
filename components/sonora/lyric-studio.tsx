@@ -1,11 +1,10 @@
 'use client'
 
-import { Disc3, Maximize, Minimize } from 'lucide-react'
+import { AudioLines, Check, Disc3, Maximize, Minimize, Pause, Play, VolumeX } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { PlaybackClock } from '@/lib/playback/clock'
 import { loadEmojiIndex } from '@/lib/playback/lyric-accents'
 import { compose } from '@/lib/playback/score'
-import { gradients } from '@/lib/playback/afterglow-palette'
 import { useAfterglowColors } from './use-afterglow-colors'
 import { Afterglow } from './afterglow'
 import { MotionStage } from './motion-stage'
@@ -19,7 +18,8 @@ import {
 import { usePlayback } from '@/lib/playback/use-playback'
 import { StageCanvas, type StageAccent, type StageTheme } from './stage-canvas'
 import { useStageFullscreen } from './use-stage-fullscreen'
-import { StageControls } from './stage-controls'
+import { StylePreview } from './style-preview'
+import { GradientSwatches, StageControls } from './stage-controls'
 
 type Theme = StageTheme
 
@@ -30,12 +30,12 @@ const ACCENT_OPTIONS: { id: StageAccent; label: string; swatch: string }[] = [
   { id: 'rose', label: 'Neon rose', swatch: '#ff5e7f' },
 ]
 
-const themeOptions: { id: Theme; label: string; sub: string }[] = [
-  { id: 'constellation', label: 'Star map', sub: '01' },
-  { id: 'thread', label: 'Messages', sub: '02' },
-  { id: 'kinetic', label: 'Kinetic type', sub: '03' },
-  { id: 'ink', label: 'Ink', sub: '04' },
-  { id: 'afterglow', label: 'Afterglow', sub: '05' },
+const themeOptions: { id: Theme; label: string }[] = [
+  { id: 'constellation', label: 'Star map' },
+  { id: 'thread', label: 'Messages' },
+  { id: 'kinetic', label: 'Kinetic type' },
+  { id: 'ink', label: 'Ink' },
+  { id: 'afterglow', label: 'Afterglow' },
 ]
 
 function formatTime(ms: number) {
@@ -149,113 +149,125 @@ export function LyricStudio() {
           <img src="/icon.svg" width="30" height="30" alt="" />SONORA
         </a>
         <div className="now-track" title={statusLabel}>
-          {preview ? 'Preview · no audio' : hasSong && snapshot
+          <AudioLines size={18} aria-hidden />
+          <div>{hasSong && snapshot
             ? <>{snapshot.title} <span>· {snapshot.artist}</span></>
-            : connected ? 'Waiting for Spotify' : 'Desktop app required'}
+            : connected ? 'Waiting for Spotify' : 'Desktop app required'}</div>
         </div>
+        <div className="mode-tools">
+          {afterglow ? (
+            <div className="accent-swatches" role="group" aria-label="Afterglow gradient">
+              <button type="button" className="cover-color" aria-label="Use album colors"
+                title={palette.fromCover ? 'Using album colors' : 'Use album colors when available'}
+                aria-pressed={!settings.afterglow}
+                onClick={() => updateSettings({ ...settings, afterglow: null })}>
+                <Disc3 size={16} /> Auto
+              </button>
+              <GradientSwatches selected={settings.afterglow}
+                onSelect={afterglow => updateSettings({ ...settings, afterglow })} />
+            </div>
+          ) : <div className="accent-swatches" role="group" aria-label="Stage glow color">
+            {ACCENT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-label={opt.label} title={opt.label}
+                aria-pressed={settings.accent === opt.id}
+                className={`accent-swatch ${settings.accent === opt.id ? 'is-active' : ''}`}
+                style={{ '--swatch-color': opt.swatch } as CSSProperties}
+                onClick={() => updateSettings({ ...settings, accent: opt.id })}
+              />
+            ))}
+          </div>}
+          <StageControls
+            palette={afterglow ? palette : undefined}
+            key={lyrics.trackId}
+            trackOffset={connected && hasLyrics ? lyrics.offsetMs : undefined}
+            onTrackOffset={setOffset}
+            open={controlsOpen}
+            onToggle={() => setControlsOpen((prev) => !prev)}
+            onClose={() => setControlsOpen(false)}
+            settings={settings}
+            onChange={updateSettings}
+            accentOptions={ACCENT_OPTIONS}
+          />
+
           <button type="button" className="controls-trigger stage-expand" ref={fullscreen.trigger}
-            title="Full screen (F)" aria-keyshortcuts="F" onClick={fullscreen.toggle}>
-            <Maximize size={15} aria-hidden /> Full screen
+            aria-label="Full screen" title="Full screen (F)" aria-keyshortcuts="F" onClick={fullscreen.toggle}>
+            <Maximize size={18} aria-hidden />
           </button>
+        </div>
       </header>
 
       <section className="studio" aria-label="Lyric visualizer">
-        <div className={`stage stage-${theme}`} data-paused={!isPlaying}
-          ref={fullscreen.stage} tabIndex={-1}
-          onDoubleClick={fullscreen.toggle}
-          onClick={fullscreen.active ? fullscreen.revealExit : undefined}>
-          <StageCanvas
-            theme={theme}
-            accent={settings.accent}
-            gradient={palette.colors}
-            score={score}
-            playbackClock={clock}
-            isPlaying={isPlaying}
-            edgeGlow={settings.edgeGlow}
-            particleIntensity={settings.particles}
-            motionSpeed={settings.motionSpeed}
-          />
-          <div className="stage-grid" aria-hidden="true" />
-          {hasSong && hasLyrics ? (
-            theme === 'afterglow'
-              ? <Afterglow key={lyrics.trackId} score={score} clock={clock} settings={settings} />
-              : <MotionStage key={lyrics.trackId + theme} score={score} track={lyrics.trackId}
-              clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
-          ) : (
-            <StageMessage title={emptyState.title} detail={emptyState.detail} />
-          )}
-          {fullscreen.active && (
-            <button type="button" className="stage-collapse" data-visible={fullscreen.showExit}
-              aria-label="Exit full screen" title="Exit full screen (Esc)" aria-keyshortcuts="Escape F"
-              onClick={event => { event.stopPropagation(); void fullscreen.toggle() }}
-              onDoubleClick={event => event.stopPropagation()}>
-              <Minimize size={19} aria-hidden />
-            </button>
+        <div className="viewer">
+          <div className={`stage stage-${theme}`} data-paused={!isPlaying}
+            ref={fullscreen.stage} tabIndex={-1}
+            onDoubleClick={fullscreen.toggle}
+            onClick={fullscreen.active ? fullscreen.revealExit : undefined}>
+            <StageCanvas
+              theme={theme}
+              accent={settings.accent}
+              gradient={palette.colors}
+              score={score}
+              playbackClock={clock}
+              isPlaying={isPlaying}
+              edgeGlow={settings.edgeGlow}
+              particleIntensity={settings.particles}
+              motionSpeed={settings.motionSpeed}
+            />
+            <div className="stage-grid" aria-hidden="true" />
+            {hasSong && hasLyrics ? (
+              theme === 'afterglow'
+                ? <Afterglow key={lyrics.trackId} score={score} clock={clock} settings={settings} />
+                : <MotionStage key={lyrics.trackId + theme} score={score} track={lyrics.trackId}
+                clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
+            ) : (
+              <StageMessage title={emptyState.title} detail={emptyState.detail} />
+            )}
+            {fullscreen.active && (
+              <button type="button" className="stage-collapse" data-visible={fullscreen.showExit}
+                aria-label="Exit full screen" title="Exit full screen (Esc)" aria-keyshortcuts="Escape F"
+                onClick={event => { event.stopPropagation(); void fullscreen.toggle() }}
+                onDoubleClick={event => event.stopPropagation()}>
+                <Minimize size={19} aria-hidden />
+              </button>
+            )}
+          </div>
+
+          {preview && !fullscreen.active && (
+            <div className="preview-bar">
+              <button type="button" aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
+                onClick={() => transport(clock.positionMs(), !isPlaying, 1)}>
+                {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+              </button>
+              <span>{formatTime(songTimeMs)}</span>
+              <PreviewSeek clock={clock} duration={durationMs} playing={isPlaying} transport={transport} />
+              <span>{formatTime(durationMs)}</span>
+              <span className="silent"><VolumeX size={16} /> Silent preview</span>
+            </div>
           )}
         </div>
-
         {process.env.NODE_ENV === 'development' && snapshot && (
           <MotionDebug clock={clock} score={score} theme={theme} preview={preview}
             playing={isPlaying} duration={durationMs} transport={transport} />
         )}
         <div className="mode-bar">
-          <div className="mode-options" role="tablist" aria-label="Lyric visualization style">
+          <div className="mode-options" role="group" aria-label="Lyric visualization style">
             {themeOptions.map((option) => (
               <button
                 key={option.id}
                 type="button"
-                role="tab"
-                aria-selected={theme === option.id}
+                aria-label={option.label}
+                aria-pressed={theme === option.id}
                 className={`mode-option ${theme === option.id ? 'is-selected' : ''}`}
                 onClick={() => setTheme(option.id)}
               >
-                <span className="mode-number">{option.sub}</span>{option.label}
+                <StylePreview theme={option.id} />
+                <span>{option.id === 'kinetic' ? <>Kinetic<span className="type-suffix"> type</span></> : option.label}</span>
+                {theme === option.id && <Check className="selected-check" size={18} strokeWidth={3} aria-hidden />}
               </button>
             ))}
-          </div>
-          <div className="mode-tools">
-            {afterglow ? (
-              <div className="accent-swatches" role="group" aria-label="Afterglow gradient">
-                <button type="button" className="cover-color" aria-label="Use album colors"
-                  title={palette.fromCover ? 'Using album colors' : 'Use album colors when available'}
-                  aria-pressed={!settings.afterglow}
-                  onClick={() => updateSettings({ ...settings, afterglow: null })}>
-                  <Disc3 size={16} /> Auto
-                </button>
-                {gradients.map(({ colors, name }) => (
-                  <button key={name} type="button" className="accent-swatch gradient-swatch"
-                    title={name} aria-label={name + ' gradient'}
-                    style={{ '--swatch-color': `linear-gradient(125deg, ${colors.join(',')})` } as CSSProperties}
-                    aria-pressed={settings.afterglow?.[0] === colors[0] && settings.afterglow[1] === colors[1]}
-                    onClick={() => updateSettings({ ...settings, afterglow: colors })} />
-                ))}
-              </div>
-            ) : <div className="accent-swatches" role="group" aria-label="Stage glow color">
-              {ACCENT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-label={opt.label}
-                  aria-pressed={settings.accent === opt.id}
-                  className={`accent-swatch ${settings.accent === opt.id ? 'is-active' : ''}`}
-                  style={{ '--swatch-color': opt.swatch } as CSSProperties}
-                  onClick={() => updateSettings({ ...settings, accent: opt.id })}
-                />
-              ))}
-            </div>}
-            <StageControls
-              palette={afterglow ? palette : undefined}
-              key={lyrics.trackId}
-              trackOffset={connected && hasLyrics ? lyrics.offsetMs : undefined}
-              onTrackOffset={setOffset}
-              open={controlsOpen}
-              onToggle={() => setControlsOpen((prev) => !prev)}
-              onClose={() => setControlsOpen(false)}
-              settings={settings}
-              onChange={updateSettings}
-              accentOptions={ACCENT_OPTIONS}
-            />
-
           </div>
         </div>
       </section>
@@ -304,6 +316,31 @@ export function LyricStudio() {
 
     </main>
   )
+}
+
+function PreviewSeek({ clock, duration, playing, transport }: {
+  clock: PlaybackClock
+  duration: number
+  playing: boolean
+  transport: (position: number, playing: boolean, rate: number) => void
+}) {
+  const slider = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const input = slider.current!
+    let painted = -1
+    const sync = () => {
+      const time = Math.floor(clock.positionMs() / 100) * 100
+      if (time === painted) return
+      painted = time
+      input.value = String(time)
+      input.style.setProperty('--progress', time / duration * 100 + '%')
+      input.setAttribute('aria-valuetext', formatTime(time))
+    }
+    sync()
+    return clock.subscribe(sync)
+  }, [clock, duration])
+  return <input ref={slider} className="seek-slider" type="range" min="0" max={duration}
+    step="100" aria-label="Preview position" onChange={event => transport(event.target.valueAsNumber, playing, 1)} />
 }
 
 const ProgressRail = memo(function ProgressRail({

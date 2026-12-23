@@ -3,7 +3,7 @@
 import { RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import type { Palette } from '@/lib/playback/afterglow-palette'
+import { gradients, type Palette } from '@/lib/playback/afterglow-palette'
 import type { StageAccent } from './stage-canvas'
 import {
   DEFAULT_STAGE_SETTINGS,
@@ -28,6 +28,19 @@ const FONT_OPTIONS: { id: StageFont; label: string }[] = [
   { id: 'editorial', label: 'Serif' },
   { id: 'mono', label: 'Mono' },
 ]
+
+export function GradientSwatches({ selected, onSelect }: {
+  selected: Palette | null
+  onSelect: (colors: Palette) => void
+}) {
+  return gradients.map(({ colors, name }) => (
+    <button key={name} type="button" className="accent-swatch"
+      title={name} aria-label={name + ' gradient'}
+      style={{ '--swatch-color': `linear-gradient(125deg, ${colors.join(',')})` } as CSSProperties}
+      aria-pressed={selected?.[0] === colors[0] && selected[1] === colors[1]}
+      onClick={() => onSelect(colors)} />
+  ))
+}
 
 export const StageControls = memo(function StageControls({
   palette,
@@ -56,10 +69,16 @@ export const StageControls = memo(function StageControls({
 
   const wrapRef = useRef<HTMLDivElement>(null)
 
+  const trigger = useRef<HTMLButtonElement>(null)
+  const closeAndFocus = () => {
+    onClose()
+    trigger.current?.focus()
+  }
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') closeAndFocus()
     }
     const onPointerDown = (event: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
@@ -83,11 +102,13 @@ export const StageControls = memo(function StageControls({
       <button
         type="button"
         className={`controls-trigger ${open ? 'is-open' : ''}`}
+        ref={trigger}
+        aria-label="Customize"
         aria-expanded={open}
         aria-controls="stage-controls-popover"
         onClick={onToggle}
       >
-        <SlidersHorizontal size={13} />
+        <SlidersHorizontal size={16} />
         <span>Customize</span>
       </button>
 
@@ -99,7 +120,7 @@ export const StageControls = memo(function StageControls({
           aria-label="Stage appearance and animation controls"
         >
           <div className="controls-header">
-            <span>STAGE &amp; MOTION</span>
+            <span>Stage &amp; motion</span>
             <div className="controls-header-actions">
               <button
                 type="button"
@@ -115,7 +136,7 @@ export const StageControls = memo(function StageControls({
                 className="controls-icon-btn"
                 title="Close"
                 aria-label="Close controls"
-                onClick={onClose}
+                onClick={closeAndFocus}
               >
                 <X size={13} />
               </button>
@@ -127,6 +148,9 @@ export const StageControls = memo(function StageControls({
               <div className="controls-row-label">
                 <span>Afterglow gradient</span>
                 <span className="controls-value">{settings.afterglow ? 'Manual' : palette.fromCover ? 'Album art' : 'Auto · Neon fallback'}</span>
+              </div>
+              <div className="controls-swatches compact-gradients" role="group" aria-label="Gradient presets">
+                <GradientSwatches selected={settings.afterglow} onSelect={colors => patch('afterglow', colors)} />
               </div>
               <div className="gradient-picker">
                 {palette.colors.map((color, i) => (
