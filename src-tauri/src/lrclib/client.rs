@@ -157,11 +157,27 @@ impl LrclibClient {
         if let Some(album) = album_name.filter(|a| !a.is_empty()) {
             params.push(("album_name", album.to_string()));
         }
-        match self.get_json::<Vec<LyricSummary>>("/api/v2/search", &params).await {
+        match self.search_rows("/api/v2/search", &params).await {
             Ok(list) => Ok(list),
             Err(LrclibError::NotFound) => Ok(Vec::new()),
             Err(err) => Err(err),
         }
+    }
+
+    pub(super) async fn search_records(
+        &self, title: &str, artist: &str,
+    ) -> Result<Vec<LyricRecord>, LrclibError> {
+        self.search_rows("/api/search", &[
+            ("track_name", title.to_string()),
+            ("artist_name", artist.to_string()),
+        ]).await
+    }
+
+    async fn search_rows<T: DeserializeOwned>(
+        &self, path: &str, params: &[(&str, String)],
+    ) -> Result<Vec<T>, LrclibError> {
+        let rows = self.get_json::<Vec<serde_json::Value>>(path, params).await?;
+        Ok(valid_rows(rows)?)
     }
 
     async fn get_json<T: DeserializeOwned>(
@@ -242,6 +258,23 @@ impl LrclibClient {
     }
 }
 
+// A null duration or malformed field in one result must not discard valid
+// siblings. If the whole response is malformed, do not cache a false miss.
+fn valid_rows<T: DeserializeOwned>(rows: Vec<serde_json::Value>) -> Result<Vec<T>, serde_json::Error> {
+    let mut valid = Vec::new();
+    let mut error = None;
+    for row in rows {
+        match serde_json::from_value(row) {
+            Ok(record) => valid.push(record),
+            Err(e) => error = Some(e),
+        }
+    }
+    if let (true, Some(e)) = (valid.is_empty(), error) {
+        return Err(e);
+    }
+    Ok(valid)
+}
+
 fn status_is_success(status: u16) -> bool {
     (200..300).contains(&status)
 }
@@ -295,6 +328,18 @@ fn random_unit() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_search_row_does_not_hide_synced_results() {
+        let bad = serde_json::json!({"id":1,"duration":null});
+        let good = serde_json::json!({"id":2,"trackName":"Consume","artistName":"Chase Atlantic",
+            "duration":268,"hasSyncedLyrics":true});
+        let rows = vec![bad.clone(), good];
+        assert_eq!(valid_rows::<LyricSummary>(rows.clone()).unwrap()[0].id, 2);
+        assert_eq!(valid_rows::<LyricRecord>(rows).unwrap()[0].id, 2);
+        assert!(valid_rows::<LyricSummary>(vec![bad]).is_err());
+        assert!(valid_rows::<LyricSummary>(vec![]).unwrap().is_empty());
+    }
 
     #[test]
     fn retry_only_on_throttle_with_bounded_jitter() {

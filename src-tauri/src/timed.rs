@@ -11,7 +11,7 @@ pub async fn fetch(
     client: &Client,
     track: &PlaybackSnapshot,
     amll: bool,
-) -> Result<Option<LyricRecord>, ()> {
+) -> Result<Option<LyricRecord>, String> {
     let (request, provider) = if amll {
         let Some(id) = track.spotify_id.as_deref().filter(|id| valid_id(id)) else {
             return Ok(None);
@@ -19,7 +19,7 @@ pub async fn fetch(
         (client.get(format!("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/spotify-lyrics/{id}.ttml")), "AMLL")
     } else {
         let duration = crate::lrclib::duration_secs(track.duration_ms)
-            .ok_or(())?
+            .ok_or("invalid duration")?
             .to_string();
         let params = [
             ("s", track.title.as_str()),
@@ -34,19 +34,26 @@ pub async fn fetch(
             "Better Lyrics",
         )
     };
-    let mut response = request.send().await.map_err(|_| ())?;
+    let mut response = request
+        .send()
+        .await
+        .map_err(crate::lrclib::network_failure)?;
     if response.status() == StatusCode::NOT_FOUND
         || (!amll && response.status() == StatusCode::UNAUTHORIZED)
     {
         return Ok(None);
     }
     if !response.status().is_success() {
-        return Err(());
+        return Err(format!("HTTP {}", response.status().as_u16()));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(crate::lrclib::network_failure)?
+    {
         if bytes.len() + chunk.len() > 2_000_000 {
-            return Err(());
+            return Err("response too large".into());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -55,13 +62,13 @@ pub async fn fetch(
         ttml: String,
     }
     let xml = if amll {
-        String::from_utf8(bytes).map_err(|_| ())?
+        String::from_utf8(bytes).map_err(|_| "invalid response")?
     } else {
         serde_json::from_slice::<Response>(&bytes)
-            .map_err(|_| ())?
+            .map_err(|_| "invalid response")?
             .ttml
     };
-    let lines = parse(&xml).ok_or(())?;
+    let lines = parse(&xml).ok_or("invalid timing data")?;
     if lines.is_empty() {
         return Ok(None);
     }

@@ -47,6 +47,7 @@ impl Default for Config {
 
 mod resolver;
 pub use resolver::resolve;
+pub(crate) use resolver::network_failure;
 
 /// LRCLIB validates duration as `1..=3600` seconds. `None` omits the param.
 pub fn duration_secs(duration_ms: u64) -> Option<u32> {

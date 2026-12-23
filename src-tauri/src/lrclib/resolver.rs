@@ -116,7 +116,31 @@ fn quality(track: &PlaybackSnapshot, record: &LyricRecord) -> Option<Quality> {
     ))
 }
 
-type ResultSet = Result<Option<LyricRecord>, ()>;
+// Keep provider diagnostics short and never expose request URLs or credentials.
+fn lrclib_failure(error: LrclibError) -> String {
+    match error {
+        LrclibError::Http { status, .. } => format!("HTTP {status}"),
+        LrclibError::NonJson { status, .. } => format!("unexpected response (HTTP {status})"),
+        LrclibError::Json(_) => "invalid response".into(),
+        LrclibError::Timeout => "timed out".into(),
+        LrclibError::Network(e) => network_failure(e),
+        LrclibError::Config(_) => "configuration error".into(),
+        LrclibError::NotFound => "no match".into(),
+    }
+}
+
+pub(crate) fn network_failure(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "connection failed"
+    } else {
+        "network error"
+    }
+    .into()
+}
+
+type ResultSet = Result<Option<LyricRecord>, String>;
 type Jobs = JoinSet<(&'static str, ResultSet)>;
 
 fn job(
@@ -129,7 +153,7 @@ fn job(
             source,
             tokio::time::timeout(Duration::from_secs(8), future)
                 .await
-                .unwrap_or(Err(())),
+                .unwrap_or_else(|_| Err("timed out".into())),
         )
     });
 }
@@ -147,7 +171,7 @@ fn search(
         let list = match client.search_v2(&track.title, &track.artist, None).await {
             Ok(list) => list,
             Err(LrclibError::NotFound) => return Ok(None),
-            Err(_) => return Err(()),
+            Err(e) => return Err(lrclib_failure(e)),
         };
         let mut candidates =
             matching::rank(&track.title, &track.artist, album, track.duration_ms, list);
@@ -161,6 +185,7 @@ fn search(
         });
         candidates.sort_by_key(|c| (!c.has_word_sync, !c.has_synced_lyrics.unwrap_or(false)));
         let mut best = None;
+        let mut failure = None;
         for c in candidates.into_iter().take(2) {
             match client.get_by_id(c.id).await {
                 Ok(record) => {
@@ -171,11 +196,62 @@ fn search(
                     }
                 }
                 Err(LrclibError::NotFound) => continue,
-                Err(_) if best.is_none() => return Err(()),
-                Err(_) => break,
+                Err(e) => failure = Some(lrclib_failure(e)),
+            }
+        }
+        if best.is_none() {
+            if let Some(error) = failure {
+                return Err(error);
             }
         }
         Ok(best.map(|(_, record)| record))
+    });
+}
+
+// Windows often supplies multiple artist credits but no Spotify ID. Relax
+// only the query. Always validate results against the original recording.
+fn fallback_query(track: &PlaybackSnapshot) -> (&str, &str) {
+    let title = track
+        .title
+        .split(['(', '['])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let artist = track
+        .artist
+        .split([',', ';', '/'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    (
+        if title.is_empty() {
+            &track.title
+        } else {
+            title
+        },
+        if artist.is_empty() {
+            &track.artist
+        } else {
+            artist
+        },
+    )
+}
+
+fn search_full(jobs: &mut Jobs, state: &AppState, track: PlaybackSnapshot) {
+    let client = state.lrclib.clone();
+    job(jobs, "api:full", async move {
+        let (title, artist) = fallback_query(&track);
+        let rows = match client.search_records(title, artist).await {
+            Ok(rows) => rows,
+            Err(LrclibError::NotFound) => return Ok(None),
+            Err(e) => return Err(lrclib_failure(e)),
+        };
+        Ok(rows
+            .into_iter()
+            .filter(|r| !r.instrumental && r.duration > 0.)
+            .filter_map(|r| quality(&track, &r).map(|q| (q, r)))
+            .max_by_key(|(q, _)| *q)
+            .map(|(_, r)| r))
     });
 }
 
@@ -234,7 +310,16 @@ pub async fn resolve(
                 duration_secs(t.duration_ms),
             )
             .await
-            .map_err(|_| ())
+            .map_err(|e| {
+                use crate::liriqo::LiriqoError::*;
+                match e {
+                    Http { status } => format!("HTTP {status}"),
+                    Network(err) => network_failure(err),
+                    Timeout => "timed out".into(),
+                    Json(_) => "invalid response".into(),
+                    Config(_) => "configuration error".into(),
+                }
+            })
     });
     let client = state.lrclib.clone();
     let t = track.clone();
@@ -250,15 +335,15 @@ pub async fn resolve(
         {
             Ok(r) => Ok(Some(r)),
             Err(LrclibError::NotFound) => Ok(None),
-            Err(_) => Err(()),
+            Err(e) => Err(lrclib_failure(e)),
         }
     });
 
-    let mut failed = false;
+    let mut failures = std::collections::BTreeSet::new();
     let mut answered = false;
     while let Some(result) = jobs.join_next().await {
         let Ok((source, result)) = result else {
-            failed = true;
+            failures.insert("Lookup interrupted".to_string());
             continue;
         };
         let record = match result {
@@ -268,8 +353,14 @@ pub async fn resolve(
                 }
                 record
             }
-            Err(()) => {
-                failed = true;
+            Err(reason) => {
+                let provider = match source {
+                    "better" => "Better Lyrics",
+                    "amll" => "AMLL",
+                    "liriqo" => "LiriQo",
+                    _ => "LRCLIB",
+                };
+                failures.insert(format!("{provider} {reason}"));
                 // A timeout or malformed exact match must still trigger search.
                 None
             }
@@ -287,6 +378,12 @@ pub async fn resolve(
                 );
             }
         }
+        if source == "api:search"
+            && candidate.as_ref().map_or(true, |(q, _)| q.0 < 2)
+            && best.as_ref().map_or(true, |(q, _, _)| q.0 < 2)
+        {
+            search_full(&mut jobs, state, track.clone());
+        }
         let Some((rank, record)) = candidate else {
             continue;
         };
@@ -302,7 +399,7 @@ pub async fn resolve(
         best = Some((rank, record, source));
     }
     if let Some((rank, record, source)) = best {
-        let ttl = if failed {
+        let ttl = if !failures.is_empty() {
             600
         } else if rank.0 >= 4 {
             604800
@@ -312,7 +409,7 @@ pub async fn resolve(
         cache.put_scanned(key, record.clone(), track.spotify_id.clone(), ttl);
         return payload_from(key, &record, cache, source);
     }
-    if failed {
+    if !failures.is_empty() {
         let state = if answered {
             LyricStateKind::Error
         } else {
@@ -321,7 +418,10 @@ pub async fn resolve(
         return LyricPayload::for_state(
             key,
             state,
-            Some("Lyrics lookup incomplete. Retrying.".into()),
+            Some(format!(
+                "{}. Retrying in 60 seconds.",
+                failures.into_iter().collect::<Vec<_>>().join(" · ")
+            )),
         );
     }
     cache.mark_not_found(key);

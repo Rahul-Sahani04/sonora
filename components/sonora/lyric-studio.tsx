@@ -364,7 +364,7 @@ function describeState(
     case 'not_found':
       return { title: 'No lyrics found', detail: `No provider matched ${track}.` }
     case 'offline':
-      return { title: 'Offline', detail: 'Lyrics will appear when the network is back.' }
+      return { title: 'Lyrics providers unavailable', detail: message ?? 'Check your connection.' }
     case 'error':
       return { title: 'Lyrics unavailable', detail: message ?? track }
     case 'ad_or_non_song':
