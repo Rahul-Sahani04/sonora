@@ -69,6 +69,10 @@ export function TypographyPanel({ fonts, sample, settings, onChange }: TypeProps
         {choices.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
       </select>
     </label>
+    {slider('scale', 'Size', .7, 1.4, .05, '%')}
+    {slider('weight', 'Weight', 0, 900, 100)}
+    <details className="font-browser">
+      <summary>Preview all fonts ({choices.length})</summary>
     <div className="type-library" role="group" aria-label="Font previews">
       {choices.map(f => <button type="button" key={f.id} aria-pressed={value.face === f.id}
         aria-label={f.name} onClick={() => apply({ face: f.id })}>
@@ -76,6 +80,7 @@ export function TypographyPanel({ fonts, sample, settings, onChange }: TypeProps
         <small>{f.name}</small>
       </button>)}
     </div>
+    </details>
     <input ref={upload} hidden type="file" accept=".ttf,.otf,.woff2" aria-label="Local font file"
       onChange={async e => {
         const file = e.target.files?.[0]
@@ -98,8 +103,6 @@ export function TypographyPanel({ fonts, sample, settings, onChange }: TypeProps
         {choices.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
       </select>
     </label>
-    {slider('scale', 'Size', .7, 1.4, .05, '%')}
-    {slider('weight', 'Weight', 0, 900, 100)}
     <small>Available weights depend on the font. Roboto Flex also supports width and slant.</small>
     {current === 'flex' && <>
       {slider('width', 'Width', 60, 140, 5, '%')}

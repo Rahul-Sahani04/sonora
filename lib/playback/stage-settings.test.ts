@@ -72,3 +72,11 @@ describe('stage settings defaults', () => {
     expect(loaded.showPlayerBar).toBe(true)
   })
 })
+
+it.each([['Stars', 'Stars'], ['Bubbles', 'Bubbles'], ['Sparks', 'Sparks'], ['obsolete', 'Auto']])(
+  'restores particle style %s', (particleStyle, expected) => {
+    vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify({ particleStyle }) } })
+    try { expect(loadStageSettings().particleStyle).toBe(expected) }
+    finally { vi.unstubAllGlobals() }
+  },
+)

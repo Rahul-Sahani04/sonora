@@ -1,15 +1,17 @@
 'use client'
 
-import { RotateCcw, SlidersHorizontal, X } from 'lucide-react'
+import { RotateCcw, SlidersHorizontal, Type, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { gradients, type Palette } from '@/lib/playback/afterglow-palette'
 import type { StageAccent } from './stage-canvas'
 import {
-  DEFAULT_STAGE_SETTINGS,
+  DEFAULT_STAGE_SETTINGS, particleStyles,
   type StageSettings,
 } from '@/lib/playback/stage-settings'
 
+import { printColors } from './use-afterglow-colors'
+import { LyricDiagnostics } from './lyric-diagnostics'
 import { TypographyPanel, type TypeProps } from './typography-panel'
 
 interface StageControlsProps extends TypeProps {
@@ -22,11 +24,13 @@ interface StageControlsProps extends TypeProps {
   accentOptions: { id: StageAccent; label: string; swatch: string }[]
 }
 
-export function GradientSwatches({ selected, onSelect }: {
+export function GradientSwatches({ selected, onSelect, ink }: {
+  ink: boolean
   selected: Palette | null
   onSelect: (colors: Palette) => void
 }) {
-  return gradients.map(({ colors, name }) => (
+  const choices = ink ? [{ name: 'Ink default', colors: printColors }, ...gradients] : gradients
+  return choices.map(({ colors, name }) => (
     <button key={name} type="button" className="accent-swatch"
       title={name} aria-label={name + ' gradient'}
       style={{ '--swatch-color': `linear-gradient(125deg, ${colors.join(',')})` } as CSSProperties}
@@ -64,9 +68,16 @@ export const StageControls = memo(function StageControls({
   const wrapRef = useRef<HTMLDivElement>(null)
 
   const trigger = useRef<HTMLButtonElement>(null)
+  const typeTrigger = useRef<HTMLButtonElement>(null)
+  const showPanel = (type: boolean) => {
+    if (!open || typing === type) onToggle()
+    setTyping(type)
+    wrapRef.current?.querySelector('.controls-popover')?.scrollTo(0, 0)
+  }
   const closeAndFocus = () => {
     onClose()
-    trigger.current?.focus()
+    const button = typing ? typeTrigger : trigger
+    button.current?.focus()
   }
 
   useEffect(() => {
@@ -94,14 +105,19 @@ export const StageControls = memo(function StageControls({
 
   return (
     <div className="controls-anchor" ref={wrapRef}>
+      <button type="button" ref={typeTrigger} className={`controls-trigger ${open && typing ? 'is-open' : ''}`}
+        title="Typography" aria-label="Typography" aria-expanded={open && typing}
+        aria-controls="stage-controls-popover" onClick={() => showPanel(true)}>
+        <Type size={17} /><span>Typography</span>
+      </button>
       <button
         type="button"
-        className={`controls-trigger ${open ? 'is-open' : ''}`}
+        className={`controls-trigger ${open && !typing ? 'is-open' : ''}`}
         ref={trigger}
         aria-label="Customize"
-        aria-expanded={open}
+        aria-expanded={open && !typing}
         aria-controls="stage-controls-popover"
-        onClick={onToggle}
+        onClick={() => showPanel(false)}
       >
         <SlidersHorizontal size={16} />
         <span>Customize</span>
@@ -145,6 +161,7 @@ export const StageControls = memo(function StageControls({
           </div>
 
           {typing ? <TypographyPanel fonts={fonts} sample={sample} settings={settings} onChange={onChange} /> : <>
+          <LyricDiagnostics />
           {palette ? (
             <div className="controls-section">
               <div className="controls-row-label">
@@ -152,7 +169,7 @@ export const StageControls = memo(function StageControls({
                 <span className="controls-value">{settings[palette.key] ? 'Manual' : palette.fromCover ? 'Album art' : 'Auto · Default colors'}</span>
               </div>
               <div className="controls-swatches compact-gradients" role="group" aria-label="Gradient presets">
-                <GradientSwatches selected={settings[palette.key]} onSelect={colors => patch(palette.key, colors)} />
+                <GradientSwatches ink={palette.key === 'ink'} selected={settings[palette.key]} onSelect={colors => patch(palette.key, colors)} />
               </div>
               <div className="gradient-picker">
                 {palette.colors.map((color, i) => (
@@ -240,6 +257,14 @@ export const StageControls = memo(function StageControls({
                 onChange={(e) => patch('particles', Number(e.target.value))}
               />
             </label>
+            {['constellation', 'thread', 'kinetic'].includes(settings.theme) && (
+              <div className="controls-segmented" role="group" aria-label="Particle style">
+                {particleStyles.map(style => <button type="button" key={style}
+                  className={`controls-seg-btn ${settings.particleStyle === style ? 'is-active' : ''}`}
+                  aria-pressed={settings.particleStyle === style}
+                  onClick={() => patch('particleStyle', style)}>{style}</button>)}
+              </div>
+            )}
 
             <label className="controls-slider-label">
               <span className="controls-row-label">

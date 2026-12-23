@@ -149,3 +149,12 @@
   background: linear-gradient(115deg, var(--ink-start), var(--ink-end));
   background-clip: text;
 }
+
+.font-browser summary {
+  font-size: 13px;
+  color: #e5e6ee;
+  cursor: pointer;
+  padding-block: 8px;
+}
+.font-browser[open] summary { margin-bottom: 8px; }
+.type-panel .controls-slider-label { gap: 4px; }

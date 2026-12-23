@@ -1,6 +1,9 @@
+import { WALKER } from './walker'
+
 // One fragment per art pixel. Every moving layer uses integer world coordinates,
 // so a paused seek restores the same windows, masts and track lights.
 export const NIGHT_RIDE = /* glsl */ `
+  ${WALKER}
   vec3 nightRide(vec2 uv) {
     float h = u_resolution.y;
     vec2 px = floor(gl_FragCoord.xy);
@@ -46,11 +49,24 @@ export const NIGHT_RIDE = /* glsl */ `
         sky += light>.78 ? lamp*(.32+.31*layer+.12*u_pulse) : vec3(.09,.09,.22)*light;
       }
     }
-    float rail = px.x+floor(t*48.);
-    if (px.y < floor(h*.09) || mod(rail,39.)<3. && uv.y<.155) sky=vec3(.029,.025,.09);
-    if (abs(px.y-floor(h*.155))<=1.) sky=vec3(.095,.075,.18);
-    if (px.y==floor(h*.155)+1.) sky=lamp*.53;
-    if (mod(rail,78.)<6. && px.y==floor(h*.055)) sky=lamp;
-    return sky;
+    // Track the pedestrian. The rail and lane marks share the planted
+    // foot's exact three-unit displacement, including on paused seeks.
+    float unit = max(1.,floor(h/210.+.5));
+    float frame = floor(t*16.);
+    float roadX = px.x/unit+frame*3.;
+    float curb = floor(h*.10);
+    float rail = curb+12.*unit;
+    if (mod(roadX,39.)<3. && px.y<rail) sky=vec3(.029,.025,.09);
+    if (abs(px.y-rail)<=unit) sky=vec3(.095,.075,.18);
+    if (px.y==rail+unit) sky=lamp*.53;
+    if (px.y<curb) {
+      sky=vec3(.105,.079,.195);
+      if (px.y>=curb-unit) sky=vec3(.38,.25,.43);
+      if (px.y<curb-2.*unit && px.y>=curb-4.*unit) sky*=.54;
+      if (mod(roadX,68.)<21. && abs(px.y-floor(h*.016))<unit) sky=lamp*.72;
+      if (hash(floor(vec2(roadX*.17,px.y/unit)))>.95) sky+=vec3(.046,.024,.05);
+    }
+    vec2 origin=floor(u_resolution*vec2(.42,.047));
+    return walker(sky, floor((px-origin)/unit), frame, lamp);
   }
 `

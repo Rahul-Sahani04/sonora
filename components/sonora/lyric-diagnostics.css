@@ -1,0 +1,29 @@
+.lyric-diagnostics { font-size: 13px; color: var(--foreground); }
+.lyric-diagnostics summary { cursor: pointer; font-weight: 550; padding: 6px 0; }
+.lyric-diagnostics p { margin: 8px 0 12px; color: #bac0d0; overflow-wrap: anywhere; }
+.lyric-diagnostics [role=status] p { color: var(--foreground); }
+.lyric-diagnostics ul { margin-top: 12px; }
+.lyric-diagnostics li {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr auto;
+  gap: 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.lyric-diagnostics strong { font-weight: 550; }
+.diagnostic-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.diagnostic-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 10px;
+  background: #21232c;
+  border: 1px solid #ffffff24;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.diagnostic-actions button:hover { border-color: var(--signal); }
+.diagnostic-actions button:disabled { opacity: .65; cursor: wait; }

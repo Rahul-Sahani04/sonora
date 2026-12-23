@@ -14,26 +14,38 @@ async function sampleCover(trackId: string) {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 32
     const ctx = canvas.getContext('2d')
-    if (!ctx) return null
-    ctx.drawImage(img, 0, 0, 32, 32)
-    return coverPalette(ctx.getImageData(0, 0, 32, 32).data)
-  } finally {
+    ctx?.drawImage(img, 0, 0, 32, 32)
+    const colors = ctx ? coverPalette(ctx.getImageData(0, 0, 32, 32).data) : null
+    return { trackId, colors, url }
+  } catch {
     URL.revokeObjectURL(url)
+    return null
   }
 }
 
 export const printColors: Palette = ['#1952fa', '#ff401c']
 
 export function useAfterglowColors(trackId: string | undefined, manual: Palette | null, ink: boolean) {
-  const [sample, setSample] = useState<{ trackId: string; colors: Palette | null }>()
+  const [sample, setSample] = useState<Awaited<ReturnType<typeof sampleCover>>>(null)
   useEffect(() => {
-    if (!trackId || manual || !isTauri() || sample?.trackId === trackId) return
-    let current = true
-    void sampleCover(trackId).catch(() => null).then(colors => {
-      if (current) setSample({ trackId, colors })
+    if (!trackId || !isTauri()) return
+    let disposed = false
+    let url: string | undefined
+    void sampleCover(trackId).catch(() => null).then(result => {
+      if (disposed) {
+        if (result) URL.revokeObjectURL(result.url)
+        return
+      }
+      url = result?.url
+      setSample(result)
     })
-    return () => { current = false }
-  }, [trackId, manual, sample?.trackId])
-  const art = sample && sample.trackId === trackId ? sample.colors : null
-  return { art, colors: manual ?? art ?? (ink ? printColors : gradients[0].colors), fromCover: !!art && !manual }
+    return () => {
+      disposed = true
+      if (url) URL.revokeObjectURL(url)
+      setSample(null)
+    }
+  }, [trackId])
+  const cover = sample?.trackId === trackId ? sample : null
+  const art = cover?.colors
+  return { url: cover?.url, art, colors: manual ?? art ?? (ink ? printColors : gradients[0].colors), fromCover: !!art && !manual }
 }

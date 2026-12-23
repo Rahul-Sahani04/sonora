@@ -12,6 +12,7 @@ export type RecordScene = 'vinyl' | 'polaroid' | 'ocean' | 'ride' | 'aurora'
 
 interface Props {
   theme: RecordScene
+  cover?: string
   score: Score
   clock: PlaybackClock
   settings: StageSettings
@@ -29,11 +30,11 @@ function photograph(phrases: Phrase[], index: number) {
   return photoSequence[(index + photoSequence.length) % photoSequence.length]
 }
 
-function Disc() {
+function Disc({ cover }: { cover?: string }) {
   return <div className="deck" aria-hidden>
     <div className="platter">
       <div className="rotor">
-        <div className="lp-label"><b>SONORA</b><small>33 ⅓</small></div>
+        <div className="lp-label">{cover ? <img src={cover} alt="" /> : <><small>STEREO</small><small>33 ⅓</small></>}</div>
       </div>
       <div className="spindle" />
     </div>
@@ -70,7 +71,7 @@ function paintWords(
 
 // Keep only the active phrase and its immediate context in the DOM. All
 // continuous motion is sampled from the same clock, including paused seeks.
-export const RecordScenes = memo(function RecordScenes({ theme, score, clock, settings }: Props) {
+export const RecordScenes = memo(function RecordScenes({ theme, cover, score, clock, settings }: Props) {
   const { motionSpeed: speed } = settings
   const type = typeFor(settings)
   const root = useRef<HTMLDivElement>(null)
@@ -166,7 +167,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, score, clock, se
   </div>
   return <div className={`record-scene scene-${theme}`} ref={root}>
     {theme === 'vinyl' && <>
-      <Disc />
+      <Disc cover={cover} />
       <div className="sleeve">
         <div className="adjacent">{before?.text}</div>
         {line}

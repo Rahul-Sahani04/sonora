@@ -21,7 +21,10 @@ export type StageTheme = typeof themeOptions[number]['id']
 
 
 
+export const particleStyles = ['Auto', 'Stars', 'Bubbles', 'Sparks'] as const
+
 export interface StageSettings {
+  particleStyle: typeof particleStyles[number]
   theme: StageTheme
   // Each scene can follow the album cover (null) or hold its own color pair.
   afterglow: Palette | null
@@ -50,6 +53,7 @@ export const DEFAULT_STAGE_SETTINGS: StageSettings = {
   accent: 'amber',
   edgeGlow: 1.0,
   particles: 1.0,
+  particleStyle: 'Auto',
   showGrid: true,
   showAccents: true,
   typography: {},
@@ -88,6 +92,7 @@ export function loadStageSettings(): StageSettings {
       aurora: readPalette(parsed.aurora),
       ink: readPalette(parsed.ink),
       edgeGlow: clamp(parsed.edgeGlow ?? DEFAULT_STAGE_SETTINGS.edgeGlow, 0, 1.5),
+      particleStyle: particleStyles.find(style => style === parsed.particleStyle) ?? 'Auto',
       particles: clamp(parsed.particles ?? DEFAULT_STAGE_SETTINGS.particles, 0, 1.5),
       typography,
       presets: Array.isArray(parsed.presets) ? parsed.presets.flatMap(p =>

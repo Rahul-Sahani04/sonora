@@ -120,7 +120,18 @@ struct LyricOffsetEvent {
 #[tauri::command]
 pub async fn current_cover(state: State<'_, Arc<AppState>>, track_id: String) -> Result<tauri::ipc::Response, ()> {
     let track = state.playback.current().filter(|t| t.track_id == track_id).ok_or(())?;
-    let id = track.spotify_id.as_deref().ok_or(())?;
+    #[cfg(target_os = "windows")]
+    let image = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::adapter::windows::cover(&track.title, &track.artist),
+    ).await.map_err(|_| ())?.ok_or(())?;
+    #[cfg(not(target_os = "windows"))]
+    let image = download_cover(&state, track.spotify_id.as_deref().ok_or(())?).await?;
+    Ok(tauri::ipc::Response::new(image))
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn download_cover(state: &AppState, id: &str) -> Result<Vec<u8>, ()> {
     let url = crate::adapter::macos::cover_url(id).await.ok_or(())?;
     let mut response = state.timed_http.get(url).send().await.map_err(|_| ())?
         .error_for_status().map_err(|_| ())?;
@@ -129,5 +140,5 @@ pub async fn current_cover(state: State<'_, Arc<AppState>>, track_id: String) ->
         if image.len() + chunk.len() > 5_000_000 { return Err(()); }
         image.extend_from_slice(&chunk);
     }
-    Ok(tauri::ipc::Response::new(image))
+    Ok(image)
 }

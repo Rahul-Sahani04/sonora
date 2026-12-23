@@ -2,7 +2,8 @@
 use super::{duration_secs, error_payload, lrc, matching, payload_from, LrclibError};
 use crate::models::{AppState, LyricPayload, LyricRecord, LyricStateKind, PlaybackSnapshot};
 use crate::normalization::similarity;
-use std::time::Duration;
+use crate::diagnostics::Report;
+use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 
 type Quality = (u8, usize, bool, u8, usize, u64);
@@ -131,8 +132,22 @@ fn lrclib_failure(error: LrclibError) -> String {
 
 pub(crate) fn network_failure(e: reqwest::Error) -> String {
     if e.is_timeout() {
-        "timed out"
-    } else if e.is_connect() {
+        return "timed out".into();
+    }
+    // Classify the error chain locally. Never return the underlying text,
+    // which can contain the complete request URL or machine-specific data.
+    let mut cause = std::error::Error::source(&e);
+    while let Some(error) = cause {
+        let text = error.to_string().to_ascii_lowercase();
+        if ["dns", "failed to lookup", "no such host", "11001"].iter().any(|v| text.contains(v)) {
+            return "DNS failure".into();
+        }
+        if ["certificate", "tls", "unknownissuer"].iter().any(|v| text.contains(v)) {
+            return "TLS failure".into();
+        }
+        cause = error.source();
+    }
+    if e.is_connect() {
         "connection failed"
     } else {
         "network error"
@@ -141,7 +156,7 @@ pub(crate) fn network_failure(e: reqwest::Error) -> String {
 }
 
 type ResultSet = Result<Option<LyricRecord>, String>;
-type Jobs = JoinSet<(&'static str, ResultSet)>;
+type Jobs = JoinSet<(&'static str, ResultSet, u64)>;
 
 fn job(
     jobs: &mut Jobs,
@@ -149,11 +164,13 @@ fn job(
     future: impl std::future::Future<Output = ResultSet> + Send + 'static,
 ) {
     jobs.spawn(async move {
+        let start = Instant::now();
         (
             source,
             tokio::time::timeout(Duration::from_secs(8), future)
                 .await
                 .unwrap_or_else(|_| Err("timed out".into())),
+            start.elapsed().as_millis() as u64,
         )
     });
 }
@@ -260,17 +277,39 @@ pub async fn resolve(
     track: &PlaybackSnapshot,
     publish: impl Fn(&LyricPayload),
 ) -> LyricPayload {
+    let mut report = Report::new();
+    let payload = lookup(state, track, publish, &mut report).await;
+    report.finish(&payload.state, &payload.source);
+    state.diagnostics.save(report).await;
+    payload
+}
+
+async fn lookup(
+    state: &AppState,
+    track: &PlaybackSnapshot,
+    publish: impl Fn(&LyricPayload),
+    report: &mut Report,
+) -> LyricPayload {
     let cache = &state.cache;
     let key = &track.track_id;
     if let Some(id) = cache.get_override(key) {
+        let start = Instant::now();
         let record = match cache.get_by_id(id) {
-            Some(r) => r,
+            Some(r) => {
+                report.record("manual", "cache hit", 0);
+                r
+            }
             None => match state.lrclib.get_by_id(id).await {
                 Ok(r) => {
+                    report.record("LRCLIB manual", "match", start.elapsed().as_millis() as u64);
                     cache.put(key, r.clone());
                     r
                 }
-                Err(e) => return error_payload(key, &e),
+                Err(e) => {
+                    let payload = error_payload(key, &e);
+                    report.record("LRCLIB manual", &lrclib_failure(e), start.elapsed().as_millis() as u64);
+                    return payload;
+                }
             },
         };
         return payload_from(key, &record, cache, "manual");
@@ -283,16 +322,23 @@ pub async fn resolve(
     if let Some((_, record, _)) = &best {
         let payload = payload_from(key, record, cache, "cache");
         if cache.recent_scan(key, track.spotify_id.as_deref()) {
+            report.record("cache", "cache hit", 0);
             return payload;
         }
+        report.record("cache", "refreshing", 0);
         publish(&payload);
         displayed = true;
     } else if cache.is_recent_not_found(key, 600_000) {
+        report.record("cache", "cached miss", 0);
         return LyricPayload::for_state(key, LyricStateKind::NotFound, None);
     }
 
     let mut jobs = Jobs::new();
     for (source, amll) in [("amll", true), ("better", false)] {
+        if amll && !track.spotify_id.as_deref().is_some_and(crate::timed::valid_id) {
+            report.record("amll", "no Spotify ID", 0);
+            continue;
+        }
         let http = state.timed_http.clone();
         let t = track.clone();
         job(&mut jobs, source, async move {
@@ -342,18 +388,28 @@ pub async fn resolve(
     let mut failures = std::collections::BTreeSet::new();
     let mut answered = false;
     while let Some(result) = jobs.join_next().await {
-        let Ok((source, result)) = result else {
+        let Ok((source, result, ms)) = result else {
+            report.record("lookup", "interrupted", 0);
             failures.insert("Lookup interrupted".to_string());
             continue;
         };
-        let record = match result {
+        let candidate = match result {
             Ok(record) => {
-                if source != "amll" || track.spotify_id.is_some() {
-                    answered = true;
-                }
-                record
+                answered = true;
+                let found = record.is_some();
+                let candidate = record.and_then(|r| quality(track, &r).map(|q| (q, r)));
+                let outcome = if candidate.is_some() {
+                    "match"
+                } else if found {
+                    "rejected by matching or timing checks"
+                } else {
+                    "no match"
+                };
+                report.record(source, outcome, ms);
+                candidate
             }
             Err(reason) => {
+                report.record(source, &reason, ms);
                 let provider = match source {
                     "better" => "Better Lyrics",
                     "amll" => "AMLL",
@@ -361,11 +417,9 @@ pub async fn resolve(
                     _ => "LRCLIB",
                 };
                 failures.insert(format!("{provider} {reason}"));
-                // A timeout or malformed exact match must still trigger search.
                 None
             }
         };
-        let candidate = record.and_then(|r| quality(track, &r).map(|q| (q, r)));
         if source == "api:get" {
             let tier = candidate.as_ref().map_or(0, |(q, _)| q.0);
             if tier < 4 {

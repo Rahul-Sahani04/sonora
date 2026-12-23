@@ -1,6 +1,6 @@
 [package]
 name = "sonora"
-version = "0.2.1"
+version = "0.2.2"
 description = "SONORA desktop backend - Spotify playback detection and LRCLIB lyrics"
 authors = ["Rahul Sahani"]
 edition = "2021"
@@ -27,12 +27,14 @@ rand = "0.8"
 sha2 = "0.10"
 unicode-normalization = "0.1"
 log = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [
   "Foundation",
   "Media",
   "Media_Control",
+  "Storage_Streams",
   "System",
   "Win32_Foundation",
   "Win32_System_Threading",

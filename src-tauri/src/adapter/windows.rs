@@ -139,3 +139,33 @@ mod tests {
         assert_eq!(ticks_to_ms(-1), 0);
     }
 }
+
+/// Only read the requested track's Spotify thumbnail, outside the playback poll.
+pub async fn cover(title: &str, artist: &str) -> Option<Vec<u8>> {
+    use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
+
+    let session = find_spotify_session().await.ok()??;
+    let props = session.TryGetMediaPropertiesAsync().ok()?.await.ok()?;
+    let mut current_artist = props.Artist().ok()?.to_string();
+    if current_artist.trim().is_empty() {
+        current_artist = props.AlbumArtist().ok()?.to_string();
+    }
+    if props.Title().ok()?.to_string().trim() != title || current_artist.trim() != artist {
+        return None;
+    }
+    let open = props.Thumbnail().ok()?.OpenReadAsync().ok()?;
+    let (size, read) = {
+        let stream = open.await.ok()?;
+        let size = u32::try_from(stream.Size().ok()?).ok()?;
+        if !(1..=5_000_000).contains(&size) {
+            return None;
+        }
+        let buffer = Buffer::Create(size).ok()?;
+        let read = stream.ReadAsync(&buffer, size, InputStreamOptions::None).ok()?;
+        (size, read)
+    };
+    let data = read.await.ok()?;
+    let mut bytes = vec![0; size as usize];
+    DataReader::FromBuffer(&data).ok()?.ReadBytes(&mut bytes).ok()?;
+    Some(bytes)
+}

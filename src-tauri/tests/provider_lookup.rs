@@ -11,6 +11,7 @@ use std::sync::Arc;
 fn fixture() -> (tempfile::TempDir, AppState) {
     let temp = tempfile::tempdir().unwrap();
     let state = AppState {
+        diagnostics: Arc::new(sonora_lib::diagnostics::Diagnostics::open(temp.path().join("log.json"))),
         playback: Arc::new(PlaybackManager::new(Arc::new(StubAdapter))),
         cache: Arc::new(LyricsCache::open(temp.path().join("lyrics.json")).unwrap()),
         lrclib: Arc::new(LrclibClient::new(LrclibConfig::default()).unwrap()),
@@ -143,4 +144,28 @@ async fn chase_atlantic_new_mix() {
     assert!(last_cue.is_some_and(|ms| ms <= track.duration_ms));
     assert_eq!(result.state, LyricStateKind::Synced);
     assert!(result.lines.len() > 10);
+}
+
+#[tokio::test]
+async fn cached_miss_logs_the_reason_without_recording_song_data() {
+    let (temp, state) = fixture();
+    let track = to_snapshot(
+        AdapterSample {
+            title: "Private title".into(),
+            artist: "Private artist".into(),
+            duration_ms: 186_000,
+            found: true,
+            ..Default::default()
+        },
+        0,
+    );
+    state.cache.mark_not_found(&track.track_id);
+    let result = lrclib::resolve(&state, &track, |_| {}).await;
+    assert_eq!(result.state, LyricStateKind::NotFound);
+    let json = std::fs::read_to_string(temp.path().join("log.json")).unwrap();
+    assert!(!json.contains("Private"));
+    assert!(!json.contains(&track.track_id));
+    let history: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(history[0]["outcome"], "NotFound (none)");
+    assert_eq!(history[0]["attempts"][0]["result"], "cached miss");
 }

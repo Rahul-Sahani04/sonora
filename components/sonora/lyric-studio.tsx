@@ -123,7 +123,8 @@ export function LyricStudio() {
 
   const paletteKey = theme === 'afterglow' || theme === 'aurora' || theme === 'ink' ? theme : null
   const manual = paletteKey ? settings[paletteKey] : null
-  const palette = useAfterglowColors(paletteKey && hasSong && snapshot?.spotifyId ? snapshot.trackId : undefined, manual, theme === 'ink')
+  const needsCover = theme === 'vinyl' || (paletteKey && !manual)
+  const palette = useAfterglowColors(needsCover && hasSong && !preview ? snapshot?.trackId : undefined, manual, theme === 'ink')
   const emptyState = describeState(connected, snapshot?.status, state, lyrics.message, snapshot)
   const isPlaying = Boolean(snapshot?.isPlaying)
   const statusLabel = preview ? 'Motion preview' : !connected
@@ -184,7 +185,7 @@ export function LyricStudio() {
                 onClick={() => updateSettings({ ...settings, [paletteKey]: null })}>
                 <Disc3 size={16} /> Auto
               </button>
-              <GradientSwatches selected={manual}
+              <GradientSwatches ink={theme === 'ink'} selected={manual}
                 onSelect={colors => updateSettings({ ...settings, [paletteKey]: colors })} />
             </div>
           ) : <div className="accent-swatches" role="group" aria-label="Stage glow color">
@@ -235,6 +236,7 @@ export function LyricStudio() {
               playbackClock={clock}
               isPlaying={isPlaying}
               edgeGlow={settings.edgeGlow}
+              particleStyle={settings.particleStyle}
               particleIntensity={settings.particles}
               motionSpeed={settings.motionSpeed}
             />
@@ -243,7 +245,7 @@ export function LyricStudio() {
               theme === 'afterglow'
                 ? <Afterglow key={lyrics.trackId + type.animation} score={score} clock={clock} settings={settings} />
                 : theme === 'vinyl' || theme === 'polaroid' || theme === 'ocean' || theme === 'ride' || theme === 'aurora'
-                  ? <RecordScenes key={lyrics.trackId + theme + type.animation} theme={theme} score={score}
+                  ? <RecordScenes cover={preview ? '/polaroid/1.jpg' : palette.url} key={lyrics.trackId + theme + type.animation} theme={theme} score={score}
                     clock={clock} settings={settings} />
                   : <MotionStage key={lyrics.trackId + theme + type.animation} score={score} track={lyrics.trackId}
                     clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />

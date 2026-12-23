@@ -250,6 +250,7 @@ pub struct ApiErrorBody {
 // ---------------------------------------------------------------------------
 
 pub struct AppState {
+    pub diagnostics: Arc<crate::diagnostics::Diagnostics>,
     pub playback: Arc<PlaybackManager>,
     pub lrclib: Arc<LrclibClient>,
     pub timed_http: reqwest::Client,

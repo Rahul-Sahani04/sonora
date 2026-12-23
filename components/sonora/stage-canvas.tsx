@@ -7,7 +7,7 @@ import type { Palette } from '@/lib/playback/afterglow-palette'
 import type { PlaybackClock } from '@/lib/playback/clock'
 import { activeLineIndex } from '@/lib/playback/clock'
 import { point, camera, envelope, type Score } from '@/lib/playback/score'
-import type { StageTheme } from '@/lib/playback/stage-settings'
+import { particleStyles, type StageSettings, type StageTheme } from '@/lib/playback/stage-settings'
 import { NIGHT_RIDE } from './night-ride'
 import { AURORA } from './aurora'
 import { OCEAN } from './ocean'
@@ -24,6 +24,7 @@ interface StageCanvasProps {
   playbackClock: PlaybackClock
   isPlaying: boolean
   edgeGlow: number
+  particleStyle: StageSettings['particleStyle']
   particleIntensity: number
   motionSpeed: number
 }
@@ -241,13 +242,18 @@ const PARTICLES_VERT = /* glsl */ `
   uniform float u_dpr;
   uniform vec3 u_accent;
   uniform float u_particleGlow;
+  uniform float u_style;
 
+  varying float vShape;
+  varying vec2 vRotation;
   varying float vAlpha;
   varying float vColorMix;
   varying float vSoftness;
   varying vec3 vAccent;
 
   void main() {
+    vShape = 0.;
+    vRotation = vec2(1., 0.);
     // Stable seeds preserve each particle across successive vocal cues.
     if (aTrail > .5) {
       float phase = smoothstep(0., 1., clamp(u_travel * 1.45 - .45 * aSeed, 0., 1.));
@@ -275,7 +281,15 @@ const PARTICLES_VERT = /* glsl */ `
     float modeAlpha;
     vSoftness = .45;
     vAccent = u_accent;
-    if (u_mode == 0.) {
+    // Keep a fine layer of dust between the larger, individually animated motifs.
+    float style = u_style == 0. ? u_mode + 1. : u_style;
+    float roll = fract(aSeed * 53.7);
+    if (roll > .68) {
+      vShape = style;
+      float spin = style == 3. ? .16 * sin(t + aSeed * 21.) : aSeed * 6.28 + t * (.12 + aColorMix * .3);
+      vRotation = vec2(cos(spin), sin(spin));
+    }
+    if (style == 1.) {
       float angle = t * (.05 + aSeed * .04);
       float cs = cos(angle);
       float sn = sin(angle);
@@ -285,7 +299,7 @@ const PARTICLES_VERT = /* glsl */ `
       modeSize = .62;
       modeAlpha = .62;
       vAccent = mix(u_accent, vec3(.84,.89,1.), step(.36, aSeed));
-    } else if (u_mode == 1.) {
+    } else if (style == 2.) {
       pos.y = mod(pos.y + 3.5 + t * (.12 + aSeed * .15), 7.) - 3.5;
       pos.x += sin(t * .4 + aSeed * 12.) * .22;
       modeSize = 2.2;
@@ -297,6 +311,12 @@ const PARTICLES_VERT = /* glsl */ `
       modeAlpha = .46;
     }
 
+    if (vShape > .5) {
+      modeSize = mix(3.1, 4.5, aColorMix);
+      modeAlpha = .85;
+      if (style == 2.) pos.x += .09 * sin(1.7 * t + aSeed * 33.);
+      if (style == 3.) pos.x = mod(pos.x + 6. + t * (.45 + aColorMix), 12.) - 6.;
+    }
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     float twinkle = 0.55 + 0.45 * sin(u_time * (1.2 + aSeed * 2.2) + aSeed * 20.0);
 
@@ -312,6 +332,8 @@ const PARTICLES_VERT = /* glsl */ `
 const PARTICLES_FRAG = /* glsl */ `
   precision highp float;
 
+  varying float vShape;
+  varying vec2 vRotation;
   varying float vAlpha;
   varying float vColorMix;
   varying float vSoftness;
@@ -321,13 +343,30 @@ const PARTICLES_FRAG = /* glsl */ `
     float d = length(gl_PointCoord - 0.5);
     if (d > 0.5) discard;
 
-    float core = smoothstep(0.5, vSoftness, d);
+    float core = 1. - smoothstep(vSoftness, .5, d);
+    if (vShape > .5) {
+      vec2 r = vRotation;
+      vec2 p = mat2(r.x, -r.y, r.y, r.x) * (gl_PointCoord - .5);
+      if (vShape < 1.5) {
+        // Four tapered rays with a bright center.
+        float rays = min(abs(p.x), abs(p.y)) + .68 * d * d;
+        core = 1. - smoothstep(.018, .15, rays);
+      } else if (vShape < 2.5) {
+        float rim = 1. - smoothstep(.008, .082, abs(d - .39));
+        float glint = 1. - smoothstep(.02, .13, length(p + vec2(.19, .23)));
+        core = .54 * rim + glint + .08 * (1. - smoothstep(.3, .46, d));
+      } else {
+        // A narrow head trails off opposite the direction of travel.
+        core = (1. - smoothstep(.012, .095, abs(p.y))) * smoothstep(-.48, .26, p.x)
+          * (1. - smoothstep(.25, .42, p.x));
+      }
+    }
     vec3 signalCol = vAccent;
     vec3 warmCol = mix(vAccent, vec3(0.96, 0.84, 0.62), 0.55);
     vec3 starCol = vec3(0.97, 0.96, 0.94);
 
     vec3 tint = mix(signalCol, warmCol, vColorMix);
-    vec3 col = mix(tint, starCol, smoothstep(0.25, 0.0, d) * 0.65);
+    vec3 col = mix(tint, starCol, (1. - smoothstep(0., .25, d)) * 0.65);
 
     gl_FragColor = vec4(col, core * vAlpha);
   }
@@ -437,6 +476,7 @@ export const StageCanvas = memo(function StageCanvas(props: StageCanvasProps) {
       u_dpr: { value: dpr },
       u_accent: bgUniforms.u_accent,
       u_particleGlow: bgUniforms.u_dust,
+      u_style: { value: 0 },
     }
     const ptMat = new THREE.ShaderMaterial({
       uniforms: ptUniforms,
@@ -512,6 +552,7 @@ export const StageCanvas = memo(function StageCanvas(props: StageCanvasProps) {
       }
       ptGeo.setDrawRange(0, tracing ? budget : ambientCount)
 
+      ptUniforms.u_style.value = particleStyles.indexOf(inputs.current.particleStyle)
       bgUniforms.u_mode.value = mode
       if (theme === 'afterglow' && !bgUniforms.u_moon.value) {
         bgUniforms.u_moon.value = new THREE.TextureLoader().load('/afterglow/moon.jpg', () => redraw.current?.())

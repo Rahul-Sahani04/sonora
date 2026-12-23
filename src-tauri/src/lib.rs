@@ -8,6 +8,7 @@
 
 pub mod adapter;
 pub mod commands;
+pub mod diagnostics;
 pub mod liriqo;
 pub mod lrclib;
 pub mod models;
@@ -124,6 +125,7 @@ pub fn run() {
             let playback = Arc::new(PlaybackManager::new(create_adapter()));
 
             let state = Arc::new(AppState {
+                diagnostics: Arc::new(diagnostics::Diagnostics::open(app_data.join("lyric-diagnostics.json"))),
                 playback,
                 lrclib: client,
                 timed_http: reqwest::Client::builder()
@@ -149,6 +151,9 @@ pub fn run() {
             commands::lyrics_set_offset,
             commands::lyrics_get_offset,
             commands::lyrics_clear_cache,
+            diagnostics::export_diagnostics,
+            diagnostics::clear_diagnostics,
+            diagnostics::check_providers,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SONORA");

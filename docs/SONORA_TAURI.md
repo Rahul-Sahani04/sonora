@@ -94,6 +94,60 @@ the same rate, so interpolation stays accurate.
   also publish media sessions. If Spotify is the only session, the current
   session is used as a fallback.
 
+## Diagnosing missing lyrics
+
+1. Play an affected track in the desktop app. Wait for the result, then leave the song playing for another 30 seconds so fallback searches can finish.
+2. Open **Customize → Stage → Lyrics diagnostics** and choose **Check providers**.
+3. Choose **Export report**. Review the new `Sonora-diagnostics-*.json` in Downloads before sharing it. Include the approximate time of the failure and the song name separately if needed.
+
+The app keeps the 100 most recent completed lookups and checks in
+`lyric-diagnostics.json` under its app data directory. On Windows that is
+normally `%APPDATA%\com.rahulsahani.sonora`. **Clear history** removes this
+local history. Existing exports and the lyrics cache are separate.
+There is no automatic upload. Reports contain UTC timestamps, app version,
+OS and architecture, source, result and elapsed milliseconds. They omit song
+names, artist, lyrics, track IDs, raw errors, request URLs and credentials.
+
+- **HTTPS check** sends HEAD without song parameters. An HTTP status shows
+  that a server replied. A provider may reject HEAD even when song lookups work.
+- **Lookup** records provider outcomes, including failures alongside successes.
+  Compare the same song on each PC. A cached hit can work even during an outage.
+  A cached miss can last ten minutes. AMLL needs a Spotify ID, which Windows
+  SMTC currently does not supply. A firewall rule cannot supply that ID.
+- **Connection failed**, **DNS failure**, **TLS failure** and **timed out** describe
+  the observed failure. They do not establish that a firewall caused it.
+
+### Updating SONORA on Windows
+
+Run the new x64 setup EXE from the same Windows account. Starting with 0.2.2,
+setup checks for a registered SONORA NSIS installation for this account and
+for all users, including older per-user installs without a scope marker.
+Confirm replacement to update in the existing folder and keep settings.
+Running the same version again repairs the files. Setup blocks downgrades.
+
+Silent and passive upgrades reuse the existing scope and folder even if a
+different destination is supplied. If both scopes already contain a copy,
+setup stops. Remove the unwanted copy in Windows Settings, leave app data
+intact, and rerun setup. Portable copies are outside this check.
+
+### Optional Windows outbound access
+
+Use the normal defaults on home networks. For a managed PC whose policy
+requires explicit outbound permission, consult its administrator. Interactive
+x64 NSIS installs for **all users** in the default Program Files folder offer
+an optional rule named `Sonora-Lyrics-Out-443-v1`. It covers only the installed
+`sonora.exe` on outbound TCP 443 to IPs resolved for `lrclib.net`,
+`api.liriqo-alfarrizi.my.id`, `api.betterlyrics.org` and `raw.githubusercontent.com`.
+Shared host IPs can serve other sites. The rule is IP-based and does not inspect
+URL paths. Normal uninstall attempts to remove the rule and its four address objects.
+Silent installs, updates and per-user installs skip rule creation.
+
+[Windows dynamic keyword requirements](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/dynamic-keywords)
+include supported Defender versions, Network Protection in audit or block mode,
+and compatible DNS resolution. Local script policy may also prevent setup.
+Sonora leaves these settings intact. Installation can continue without the rule.
+[Explicit block rules take precedence](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules).
+
 ## Edge cases to test
 
 1. Spotify closed / paused / stopped / track skipped; ad or podcast episodes

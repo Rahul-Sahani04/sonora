@@ -38,9 +38,7 @@ pub async fn fetch(
         .send()
         .await
         .map_err(crate::lrclib::network_failure)?;
-    if response.status() == StatusCode::NOT_FOUND
-        || (!amll && response.status() == StatusCode::UNAUTHORIZED)
-    {
+    if response.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !response.status().is_success() {

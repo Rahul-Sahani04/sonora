@@ -4,6 +4,8 @@ on:
     branches: [master]
     paths:
       - src-tauri/tauri.conf.json
+      - src-tauri/tauri.windows.conf.json
+      - src-tauri/windows/**
       - .github/workflows/desktop.yml
   workflow_dispatch:
 
@@ -55,13 +57,54 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $tokens = $null
+          $parseErrors = $null
+          $script = (Resolve-Path src-tauri/windows/lyrics-firewall.ps1).Path
+          [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count) { throw ($parseErrors -join [Environment]::NewLine) }
           pnpm exec tauri build --bundles nsis --config '{"build":{"beforeBuildCommand":null}}'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $installer = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
           Copy-Item $installer.FullName SONORA-Windows-x64-setup.exe
           $dest = Join-Path $env:RUNNER_TEMP 'SonoraTest'
-          $setup = Start-Process $installer.FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
+          $ruleName = 'Sonora-Lyrics-Out-443-v1'
+          $existing = Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue
+          $setup = Start-Process $installer.FullName -ArgumentList "/S /CurrentUser /D=$dest" -PassThru -Wait
           if ($setup.ExitCode -ne 0) { throw "Installer failed" }
+          # Simulate the pre-MultiUser registration on this disposable runner.
+          $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SONORA'
+          $userKey = "HKCU:\$key"
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $expected = (Get-FileHash "$dest/sonora.exe").Hash
+          $data = Join-Path $env:APPDATA 'com.rahulsahani.sonora'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content "$data/upgrade-test.txt" 'keep'
+          foreach ($mode in '/S', '/P') {
+            Remove-ItemProperty $userKey -Name CurrentUser -ErrorAction Stop
+            Set-ItemProperty $userKey -Name DisplayVersion -Value '0.2.1'
+            Set-Content "$dest/sonora.exe" 'old executable'
+            $upgrade = Start-Process $installer.FullName -ArgumentList $mode -PassThru -Wait
+            if ($upgrade.ExitCode -ne 0 -or (Get-FileHash "$dest/sonora.exe").Hash -ne $expected) {
+              throw "$mode upgrade failed to replace SONORA in place"
+            }
+            if ((Get-ItemPropertyValue $userKey DisplayVersion) -ne $version -or (Test-Path "HKLM:\$key")) {
+              throw "$mode upgrade changed scope or left an outdated registration"
+            }
+            if ((Get-Content "$data/upgrade-test.txt" -ErrorAction Stop) -ne 'keep') {
+              throw "$mode upgrade lost user data"
+            }
+          }
+          # Force the initial scope to differ so the cross-scope guard is exercised.
+          Set-ItemProperty $userKey -Name DisplayVersion -Value '999.0.0'
+          $downgrade = Start-Process $installer.FullName -ArgumentList '/S /AllUsers' -PassThru -Wait
+          if ($downgrade.ExitCode -eq 0 -or (Test-Path "HKLM:\$key") -or
+              (Get-ItemPropertyValue $userKey DisplayVersion) -ne '999.0.0') {
+            throw "Setup did not block a downgrade"
+          }
+          Set-ItemProperty $userKey -Name DisplayVersion -Value $version
+          if (!$existing -and (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue)) {
+            throw "Silent setup must not create outbound rules"
+          }
           $app = Start-Process "$dest/sonora.exe" -PassThru
           Start-Sleep -Seconds 6
           if ($app.HasExited) { throw "App exited during startup" }

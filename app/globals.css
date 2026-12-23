@@ -222,6 +222,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--signal); ou
 }
 
 .controls-anchor {
+  display: flex;
+  gap: 8px;
   position: relative;
 }
 
@@ -249,6 +251,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--signal); ou
 }
 
 .controls-popover {
+  top: calc(100% + 10px);
   position: absolute;
   right: 0;
   z-index: 40;
@@ -348,6 +351,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--signal); ou
   background: #ffffff08;
   border: 1px solid #ffffff10;
 }
+
+.controls-segmented[aria-label="Particle style"] { grid-template-columns: repeat(4, 1fr); }
 
 .controls-seg-btn {
   height: 32px;
@@ -1035,8 +1040,9 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
   .sample-moon { height: 64%; }
   .selected-check { width: 14px; height: 14px; top: 3px; right: 3px; }
 }
-@media (min-width: 1051px) {
-  .compact-gradients { display: none; }
+@media (max-width: 1280px) {
+  .controls-trigger[aria-label=Typography] span { display: none; }
+  .controls-trigger[aria-label=Typography] { width: 40px; padding: 0; justify-content: center; }
 }
 @media (max-width: 480px) {
   .type-suffix { display: none; }
