@@ -505,7 +505,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--signal); ou
   color: #9ba4ad;
 }
 
-.mode-option:active, .controls-trigger:active { transform: scale(.97); }
+.controls-trigger:active { transform: scale(.97); }
 .mode-option:focus-visible, .controls-trigger:focus-visible, .accent-swatch:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 3px;
@@ -894,6 +894,65 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
   box-shadow: none;
 }
 .viewer:has(.preview-bar) .stage { border-radius: 19px 19px 0 0; }
+.viewer:has(.lyrics-panel) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(260px, 28%, 360px);
+  grid-template-rows: 1fr auto;
+}
+.viewer:has(.lyrics-panel) .stage { border-radius: 19px 0 0 19px; }
+.viewer:has(.lyrics-panel):has(.preview-bar) .stage { border-bottom-left-radius: 0; }
+.viewer:has(.lyrics-panel) .preview-bar { grid-area: 2 / 1 / auto / -1; }
+.lyrics-panel {
+  grid-area: 1 / 2;
+  /* Let the stage size the grid row, even for a full song. */
+  contain: size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid #ffffff1a;
+}
+.lyrics-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px 9px 16px;
+  border-bottom: 1px solid #ffffff1a;
+}
+.lyrics-header h2 { margin-inline-end: auto; font-weight: 650; }
+.lyrics-header .controls-seg-btn { padding-inline: 8px; white-space: nowrap; }
+.lyrics-scroll {
+  position: relative;
+  flex: 1;
+  height: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff38 transparent;
+}
+.lyrics-scroll:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+.lyrics-lines {
+  display: grid;
+  gap: 3px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 500 14px/1.55 var(--lyric-font);
+}
+.lyrics-lines li {
+  color: #b8b8c4;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border-inline-start: 2px solid transparent;
+  transition: background-color .16s, color .16s, border-color .16s;
+}
+.lyrics-lines li[aria-current="true"] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--signal) 12%, #101116);
+  border-inline-start-color: var(--signal);
+}
+.lyrics-status { padding: 10px; color: #b8b8c4; font-size: 13px; }
 .stage-constellation { background: radial-gradient(ellipse at 50% 45%, #253357, #060816 75%); }
 .preview-bar {
   display: flex;
@@ -945,7 +1004,7 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
   display: flex;
   align-items: center;
   cursor: pointer;
-  transition: color .16s, background-color .16s, border-color .16s, transform .16s var(--ease-out);
+  transition: color .16s, background-color .16s, border-color .16s;
   width: 100%;
   height: auto;
   padding: 0 0 13px;
@@ -960,8 +1019,22 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
   font-size: 14px;
   color: #c7c7d2;
 }
-.mode-options .mode-option:hover { transform: translateY(-1px); }
 .mode-option:hover { border-color: #ffffff61; color: white; }
+/* Pointer light inspired by React Bits Spotlight Card. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .mode-option::after {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(100px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
+      color-mix(in srgb, var(--signal) 24%, transparent), transparent);
+    opacity: 0;
+    transition: opacity .18s ease-out;
+  }
+  .mode-option:hover::after { opacity: 1; }
+  .mode-option > span, .mode-option .selected-check { z-index: 1; }
+}
 .mode-options .is-selected {
   color: white;
   background: color-mix(in srgb, var(--signal) 9%, #101116);
@@ -1032,6 +1105,9 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
   .controls-trigger { width: 40px; padding: 0; justify-content: center; }
   .controls-popover { right: -48px; }
   .sonora-shell .studio { gap: 14px; padding-bottom: 20px; }
+  .viewer:has(.lyrics-panel) { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto auto; }
+  .viewer:has(.lyrics-panel) .stage { border-radius: 19px 19px 0 0; }
+  .lyrics-panel { grid-area: 3 / 1; height: clamp(200px, 34dvh, 320px); border-inline-start: 0; border-top: 1px solid #ffffff1a; }
   .preview-bar { gap: 9px; padding: 10px 12px; font-size: 10px; }
   .silent { padding: 0; border: none; gap: 4px; font-size: 11px; }
   .mode-options .mode-option { border-radius: 10px; }
@@ -1041,6 +1117,8 @@ body:has(.sonora-shell[data-fullscreen="true"]) { overflow: hidden; }
   .selected-check { width: 14px; height: 14px; top: 3px; right: 3px; }
 }
 @media (max-width: 1280px) {
+  .controls-trigger.lyrics-trigger span { display: none; }
+  .controls-trigger.lyrics-trigger { width: 40px; padding: 0; justify-content: center; }
   .controls-trigger[aria-label=Typography] span { display: none; }
   .controls-trigger[aria-label=Typography] { width: 40px; padding: 0; justify-content: center; }
 }

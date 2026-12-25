@@ -1,6 +1,6 @@
 'use client'
 
-import { AudioLines, Check, Disc3, Maximize, Minimize, Pause, Play, VolumeX } from 'lucide-react'
+import { AudioLines, Check, Disc3, ListMusic, Maximize, Minimize, Pause, Play, VolumeX } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import { loadEmojiIndex } from '@/lib/playback/lyric-accents'
@@ -27,6 +27,7 @@ import { StageCanvas, type StageAccent } from './stage-canvas'
 import { useStageFullscreen } from './use-stage-fullscreen'
 import { StylePreview } from './style-preview'
 import { GradientSwatches, StageControls } from './stage-controls'
+import { LyricsPanel } from './lyrics-panel'
 
 const ACCENT_OPTIONS: { id: StageAccent; label: string; swatch: string }[] = [
   { id: 'amber', label: 'Amber glow', swatch: '#ff8a2b' },
@@ -49,8 +50,14 @@ export function LyricStudio() {
   const type = typeFor(settings)
   const face = type.face === 'auto' ? sceneFaces[theme] : type.face
   const [controlsOpen, setControlsOpen] = useState(false)
+  const [lyricsOpen, setLyricsOpen] = useState(false)
+  const lyricsTrigger = useRef<HTMLButtonElement>(null)
   const closeControls = useCallback(() => setControlsOpen(false), [])
-  const fullscreen = useStageFullscreen(closeControls)
+  const closePanels = useCallback(() => {
+    closeControls()
+    setLyricsOpen(false)
+  }, [closeControls])
+  const fullscreen = useStageFullscreen(closePanels)
   const [accentsReady, setAccentsReady] = useState(false)
   useEffect(() => {
     const saved = { ...loadStageSettings() }
@@ -201,6 +208,12 @@ export function LyricStudio() {
               />
             ))}
           </div>}
+          <button type="button" className={`controls-trigger lyrics-trigger ${lyricsOpen ? 'is-open' : ''}`}
+            ref={lyricsTrigger} title="Lyrics" aria-label="Lyrics" aria-expanded={lyricsOpen}
+            aria-controls={lyricsOpen ? 'lyrics-panel' : undefined}
+            onClick={() => setLyricsOpen(open => !open)}>
+            <ListMusic size={17} aria-hidden /><span>Lyrics</span>
+          </button>
           <StageControls
             palette={paletteKey ? { ...palette, key: paletteKey } : undefined}
             fonts={fonts}
@@ -279,24 +292,41 @@ export function LyricStudio() {
               <span className="silent"><VolumeX size={16} /> Silent preview</span>
             </div>
           )}
+          {lyricsOpen && (
+            <LyricsPanel trackId={snapshot?.trackId} clock={clock}
+              lines={hasSong && hasLyrics && lyrics.trackId === snapshot?.trackId ? lines : undefined}
+              synced={state === 'synced'} emptyMessage={emptyState.title} onClose={() => {
+                setLyricsOpen(false)
+                lyricsTrigger.current?.focus()
+              }} />
+          )}
         </div>
         {process.env.NODE_ENV === 'development' && snapshot && (
           <MotionDebug clock={clock} score={score} theme={theme} preview={preview}
             playing={isPlaying} duration={durationMs} transport={transport} />
         )}
-        <div className="mode-options" role="group" aria-label="Lyric visualization style">
+        <div className="mode-options" role="radiogroup" aria-label="Lyric visualization style">
           {themeOptions.map((option, index) => (
             <button
               key={option.id}
               type="button"
+              role="radio"
               aria-label={option.label}
-              aria-pressed={theme === option.id}
+              aria-checked={theme === option.id}
+              tabIndex={theme === option.id ? 0 : -1}
               className={`mode-option ${theme === option.id ? 'is-selected' : ''}`}
+              onPointerMove={event => {
+                if (event.pointerType !== 'mouse' || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return
+                const card = event.currentTarget
+                const { left, top } = card.getBoundingClientRect()
+                card.style.setProperty('--spotlight-x', `${event.clientX - left}px`)
+                card.style.setProperty('--spotlight-y', `${event.clientY - top}px`)
+              }}
               onKeyDown={event => {
                 if (event.altKey || event.metaKey || event.ctrlKey) return
                 const count = themeOptions.length
-                const next = event.key === 'ArrowRight' ? (index + 1) % count
-                  : event.key === 'ArrowLeft' ? (index + count - 1) % count
+                const next = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? (index + 1) % count
+                  : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? (index + count - 1) % count
                   : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : null
                 if (next === null) return
                 event.preventDefault()

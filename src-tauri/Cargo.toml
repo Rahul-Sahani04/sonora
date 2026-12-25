@@ -1,6 +1,6 @@
 [package]
 name = "sonora"
-version = "0.2.2"
+version = "0.2.3"
 description = "SONORA desktop backend - Spotify playback detection and LRCLIB lyrics"
 authors = ["Rahul Sahani"]
 edition = "2021"
