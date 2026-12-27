@@ -10,6 +10,18 @@ export function StylePreview({ theme, colors }: { theme: StageTheme; colors?: Pa
       theme === 'vinyl' ? <div className="platter"><div className="lp-label" /><div className="spindle" /></div> :
       theme === 'polaroid' ? <div className="mini-photo" /> :
       <svg viewBox="0 0 240 80">
+        {theme === 'koi' && <>
+          <g fill="none" stroke="#b1e3c5" strokeOpacity=".45">
+            <ellipse cx="82" cy="42" rx="61" ry="33" />
+            <ellipse cx="82" cy="42" rx="74" ry="40" />
+          </g>
+          <g transform="translate(12 -4) rotate(-9 110 40)">
+            <path fill="#f7e4c5" d="M80 40Q67 20 93 12L99 40M80 54Q90 80 110 66L100 50M153 42Q171 14 199 22L181 31 192 42Q171 38 153 46"/>
+            <path fill="#ffefd6" d="M46 54C46 34 86 23 117 32S150 40 172 28C143 71 46 80 46 54"/>
+            <path fill="#ef4723" d="M51 47Q60 33 73 37T78 53Q61 60 51 47M91 30L111 31 104 42 127 53 108 60 89 49 96 39ZM132 36L151 37 142 48 127 45Z"/>
+            <circle fill="#322c24" cx="60" cy="59" r="3" />
+          </g>
+        </>}
         {theme === 'constellation' && <>
           <polyline points={stars.join(' ')} fill="none" stroke="#ffe3bb" />
           {stars.map(([x, y], i) =>

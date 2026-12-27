@@ -6,7 +6,7 @@ import type { CSSProperties } from 'react'
 import { gradients, type Palette } from '@/lib/playback/afterglow-palette'
 import type { StageAccent } from './stage-canvas'
 import {
-  DEFAULT_STAGE_SETTINGS, particleStyles,
+  DEFAULT_STAGE_SETTINGS, particleStyles, pondLights,
   type StageSettings,
 } from '@/lib/playback/stage-settings'
 
@@ -18,6 +18,8 @@ interface StageControlsProps extends TypeProps {
   palette?: { key: 'afterglow' | 'aurora' | 'ink'; colors: Palette; fromCover: boolean }
   trackOffset?: number
   onTrackOffset: (offset: number) => Promise<void>
+  motionTools: boolean
+  onMotionToolsChange: (enabled: boolean) => void
   open: boolean
   onToggle: () => void
   onClose: () => void
@@ -43,6 +45,8 @@ export const StageControls = memo(function StageControls({
   palette, fonts, sample,
   trackOffset,
   onTrackOffset,
+  motionTools,
+  onMotionToolsChange,
   open,
   onToggle,
   onClose,
@@ -86,7 +90,7 @@ export const StageControls = memo(function StageControls({
       if (event.key === 'Escape') closeAndFocus()
     }
     const onPointerDown = (event: PointerEvent) => {
-      if (typing && event.target instanceof Element && event.target.closest('.mode-options, .preview-bar')) return
+      if (typing && event.target instanceof Element && event.target.closest('.mode-options, .motion-debug')) return
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
         onClose()
       }
@@ -144,7 +148,10 @@ export const StageControls = memo(function StageControls({
                 className="controls-icon-btn"
                 title="Reset defaults"
                 aria-label="Reset defaults"
-                onClick={() => onChange({ ...DEFAULT_STAGE_SETTINGS, theme: settings.theme, typography: settings.typography, presets: settings.presets })}
+                onClick={() => {
+                  if (motionTools) onMotionToolsChange(false)
+                  onChange({ ...DEFAULT_STAGE_SETTINGS, theme: settings.theme, typography: settings.typography, presets: settings.presets })
+                }}
               >
                 <RotateCcw size={12} />
               </button>}
@@ -162,6 +169,17 @@ export const StageControls = memo(function StageControls({
 
           {typing ? <TypographyPanel fonts={fonts} sample={sample} settings={settings} onChange={onChange} /> : <>
           <LyricDiagnostics />
+          {settings.theme === 'koi' && (
+            <div className="controls-section">
+              <span className="controls-row-label">Pond light</span>
+              <div className="controls-segmented" role="group" aria-label="Pond light">
+                {pondLights.map(light => <button key={light} type="button"
+                  aria-pressed={settings.pondLight === light}
+                  className={`controls-seg-btn ${settings.pondLight === light ? 'is-active' : ''}`}
+                  onClick={() => patch('pondLight', light)}>{light}</button>)}
+              </div>
+            </div>
+          )}
           {palette ? (
             <div className="controls-section">
               <div className="controls-row-label">
@@ -230,7 +248,7 @@ export const StageControls = memo(function StageControls({
           <div className="controls-section">
             <label className="controls-slider-label">
               <span className="controls-row-label">
-                <span>Edge Glow</span>
+                <span>{settings.theme === 'koi' ? 'Reflected light' : 'Edge Glow'}</span>
                 <span className="controls-value">{Math.round(settings.edgeGlow * 100)}%</span>
               </span>
               <input
@@ -245,7 +263,7 @@ export const StageControls = memo(function StageControls({
 
             <label className="controls-slider-label">
               <span className="controls-row-label">
-                <span>Particles</span>
+                <span>{settings.theme === 'koi' ? 'Petals and pollen' : 'Particles'}</span>
                 <span className="controls-value">{Math.round(settings.particles * 100)}%</span>
               </span>
               <input
@@ -399,6 +417,21 @@ export const StageControls = memo(function StageControls({
 
           <div className="controls-section controls-toggles">
             <span className="controls-section-title">Developer</span>
+            {process.env.NODE_ENV === 'development' && <>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={motionTools}
+                className={`controls-toggle ${motionTools ? 'is-on' : ''}`}
+                onClick={() => onMotionToolsChange(!motionTools)}
+              >
+                <span>Motion tools</span>
+                <i className="toggle-pill" aria-hidden="true"><b /></i>
+              </button>
+              <span className="controls-hint">
+                Show timing, frame rate and preview controls until you reload.
+              </span>
+            </>}
             <button
               type="button"
               role="switch"

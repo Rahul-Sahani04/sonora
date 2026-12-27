@@ -17,7 +17,7 @@ export type { StageTheme }
 export type StageAccent = 'amber' | 'gold' | 'starlight' | 'rose'
 
 interface StageCanvasProps {
-  theme: StageTheme
+  theme: Exclude<StageTheme, 'koi'>
   accent: StageAccent
   gradient: Palette
   score: Score
@@ -29,7 +29,7 @@ interface StageCanvasProps {
   motionSpeed: number
 }
 
-const THEME_MODE: Record<StageTheme, number> = {
+const THEME_MODE: Record<StageCanvasProps['theme'], number> = {
   constellation: 0,
   thread: 1,
   kinetic: 2,

@@ -134,7 +134,9 @@
 .sonora-shell[data-animation=Karaoke] .stage .ag-fill { display: inline-block; }
 @media (min-width: 1024px) {
   .sonora-shell[data-fullscreen=false]:has(.type-panel) .studio { margin-right: 388px; }
-  .sonora-shell:has(.type-panel) .mode-options { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .sonora-shell:has(.type-panel) .mode-options { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 8px; }
+  .sonora-shell:has(.type-panel) .mode-option { grid-column: span 2; }
+  .sonora-shell:has(.type-panel) .mode-option:nth-child(7) { grid-column: 2 / span 2; }
   .sonora-shell:has(.type-panel) .mode-option { padding-bottom: 6px; gap: 0; font-size: 12px; }
   .sonora-shell:has(.type-panel) .sample { height: clamp(40px, 5.5dvh, 64px); }
   .controls-anchor .controls-popover:has(.type-panel) {

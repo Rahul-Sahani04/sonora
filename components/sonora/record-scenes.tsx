@@ -8,7 +8,7 @@ import { typeFor } from '@/lib/playback/typography'
 import { paintEntrance, wordText } from './word-motion'
 import './record-scenes.css'
 
-export type RecordScene = 'vinyl' | 'polaroid' | 'ocean' | 'ride' | 'aurora'
+export type RecordScene = 'vinyl' | 'polaroid' | 'ocean' | 'ride' | 'aurora' | 'koi'
 
 interface Props {
   theme: RecordScene
@@ -50,7 +50,7 @@ function Print({ photo, children }: { photo: number; children?: React.ReactNode 
 }
 
 function paintWords(
-  words: HTMLElement[], phrase: Phrase, time: number, speed: number, still: boolean, handwritten: boolean, animation: string,
+  words: HTMLElement[], phrase: Phrase, time: number, speed: number, still: boolean, theme: RecordScene, animation: string,
 ) {
   words.forEach((el, i) => {
     const word = phrase.words[i]
@@ -58,7 +58,13 @@ function paintWords(
     const reveal = still ? Number(time >= word.timeMs) : ease(ramp(time, word.timeMs, span))
     if (animation !== 'Auto') {
       paintEntrance(el, word, time, speed, animation, still)
-    } else if (handwritten) {
+    } else if (theme === 'koi') {
+      // The phrase is legible before it is sung. A small crest follows the voice.
+      const progress = ramp(time, word.timeMs, word.endMs - word.timeMs)
+      const crest = still ? 0 : Math.sin(Math.PI * progress)
+      el.style.opacity = String(.58 + .42 * reveal)
+      el.style.transform = still ? '' : `translateY(${(1-reveal)*.1-crest*.064}em)`
+    } else if (theme === 'polaroid') {
       el.style.clipPath = `inset(-20% ${105 - reveal * 110}% -20% -5%)`
     } else {
       el.style.opacity = String(.42 + .58 * reveal)
@@ -92,6 +98,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
       const portrait = stage.clientWidth < stage.clientHeight * 1.1
       const height = theme === 'polaroid'
         ? line.parentElement!.clientHeight * .20
+        : theme === 'koi' ? stage.clientHeight * .37
         : stage.clientHeight * (theme !== 'vinyl' ? .29 : portrait ? .25 : .58)
       line.style.fontSize = ''
       let size = parseFloat(getComputedStyle(line).fontSize)
@@ -139,11 +146,13 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
         frame.style.opacity = String(.25 + .75 * enter)
         const zoom = still ? 1 : 1 + .07 * ramp(time, current.timeMs, current.endMs - current.timeMs)
         frame.style.transform = `scale(${zoom})`
+      } else if (theme === 'koi') {
+        line.style.transform = still ? '' : `translateY(${(1-enter)*.16}em)`
       } else {
         line.style.transform = `translateY(${(1 - enter) * 24}%)`
       }
       line.style.opacity = String((.6 + .4 * enter) * (1 - leave))
-      paintWords(words, current, time, speed, still, theme === 'polaroid', type.animation)
+      paintWords(words, current, time, speed, still, theme, type.animation)
     }
     const refresh = () => {
       last = -1
@@ -163,7 +172,9 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
   }, [clock, current, phrases, tokens, index, speed, theme, type.animation])
 
   const line = current && <div className="scene-line" dir="auto" key={index}>
-    {current.words.map(word => <span className="scene-word" data-hero={word.index === current.hero} key={word.key}>{wordText(word.text, type.animation)}</span>)}
+    {theme === 'koi' && <span className="sr-only">{current.text}</span>}
+    {current.words.map(word => <span className="scene-word" aria-hidden={theme === 'koi' || undefined}
+      data-hero={word.index === current.hero} key={word.key}>{wordText(word.text, type.animation)}</span>)}
   </div>
   return <div className={`record-scene scene-${theme}`} ref={root}>
     {theme === 'vinyl' && <>

@@ -2,7 +2,7 @@
 
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
-import { camera, ease, handoff, point, ramp, smooth, type Phrase, type Score, type Token } from '@/lib/playback/score'
+import { camera, ease, handoff, kineticEmphasis, point, ramp, smooth, type Phrase, type Score, type Token } from '@/lib/playback/score'
 import { detectLocationPlace } from '@/lib/playback/lyric-accents'
 import { planAccents, stickerPose } from '@/lib/playback/stickers'
 import type { StageSettings } from '@/lib/playback/stage-settings'
@@ -49,6 +49,8 @@ function Star({ word, hero, animation }: { word: Token; hero: boolean; animation
 function phraseView(phrase: Phrase, i: number, { theme, settings }: Props,
   picks?: ReturnType<typeof planAccents>[number]) {
   const { words, text, hero, right } = phrase
+  const motion = typeFor(settings).animation
+  const kineticAuto = theme === 'kinetic' && motion === 'Auto'
   const chat = theme === 'thread'
   const ink = theme === 'ink'
   const place = chat && settings.showAccents && detectLocationPlace(text)
@@ -71,9 +73,13 @@ function phraseView(phrase: Phrase, i: number, { theme, settings }: Props,
               : <span className="native-sticker">{sticker.emoji}</span>}
             {sticker.asset === 'wilted_flower' && <i />}
           </span>}
-          <span className="glyph-window"><span className="glyph">{wordText(w.text, typeFor(settings).animation)}
-            {settings.kineticFill && typeFor(settings).animation === 'Auto' && theme === 'kinetic' && <span aria-hidden className="wash">{w.text}</span>}
+          <span className="glyph-window"><span className="glyph">{wordText(w.text, motion)}
+            {settings.kineticFill && kineticAuto && <span aria-hidden className="wash">{w.text}</span>}
           </span></span>
+          {kineticAuto && settings.showAccents && w.index === hero && i % 3 !== 2 &&
+            <svg className="ink-stroke" aria-hidden viewBox="0 0 300 18" preserveAspectRatio="none">
+              <path fill="currentColor" d="M1 14Q99 -4 242 2Q281 3 299 8Q239 5 200 8L218 9Q124 8 12 17L18 15Q-2 18 1 14Z" />
+            </svg>}
         </span>
       })}
     </div>
@@ -124,23 +130,39 @@ function phrasePainter(root: HTMLElement, props: Props, start: number) {
     const i = start + n
     const glyphs = Array.from(el.querySelectorAll<HTMLElement>('.glyph')).map(glyph =>
       ({ glyph, wash: glyph.querySelector<HTMLElement>('.wash') }))
+    const stroke = el.querySelector<SVGElement>('.ink-stroke')
     const accents = Array.from(el.querySelectorAll<HTMLElement>('.sticker'), sticker => ({
       el: sticker, asset: sticker.dataset.asset ?? 'native', at: Number(sticker.dataset.at),
       next: Number(sticker.dataset.next ?? Infinity), seed: Number(sticker.dataset.seed),
       petal: sticker.querySelector('i'),
     }))
-    return { el, i, phrase: phrases[i], glyphs, accents, reaction: el.querySelector<HTMLElement>('.tapback'), height: 0 }
+    return { el, i, phrase: phrases[i], glyphs, stroke, accents, reaction: el.querySelector<HTMLElement>('.tapback'), height: 0 }
   })
   const figure = root.querySelector<HTMLElement>('.ink-flight,.ink-boat')
   const measure = () => {
     if (chat) rows.forEach(row => { row.height = row.el.offsetHeight + 14 })
+    // A wrapped emphasis word can have lyrics immediately above it.
+    // Position its sticker at the open edge, using untransformed layout boxes.
+    if (theme === 'kinetic') for (const { accents } of rows) {
+      for (const { el } of accents) {
+        const word = el.parentElement!
+        if (word.dataset.hero !== 'true' || !el.hasAttribute('data-next')) continue
+        const previous = word.previousElementSibling as HTMLElement | null
+        const next = word.nextElementSibling as HTMLElement | null
+        if (!previous || previous.offsetTop + previous.offsetHeight <= word.offsetTop + 1) {
+          el.dataset.edge = 'left'
+        } else if (!next || next.offsetTop >= word.offsetTop + word.offsetHeight - 1) {
+          el.dataset.edge = 'right'
+        } else delete el.dataset.edge
+      }
+    }
   }
   const render = (t: number, reduced: boolean) => {
     let lift = 0
     const active = activeLineIndex(phrases, t)
     if (figure) figure.style.transform = reduced ? '' : `translate(${12 * Math.sin(t / 7600)}%,${6 * Math.cos(t / 2900)}%)`
     for (let n = rows.length - 1; n >= 0; n--) {
-      const { i, phrase, glyphs, el, height, reaction, accents } = rows[n]
+      const { i, phrase, glyphs, stroke, el, height, reaction, accents } = rows[n]
       const next = phrases[i + 1]
       const enter = reduced ? Number(i <= active) : handoff(phrases, i, t, speed)
       const exit = !next ? 0 : reduced ? Number(i < active) : handoff(phrases, i + 1, t, speed)
@@ -183,14 +205,22 @@ function phrasePainter(root: HTMLElement, props: Props, start: number) {
       }
       glyphs.forEach(({ glyph, wash }, j) => {
         const word = phrase.words[j]
-        const p = reveal(word, t, speed, reduced)
-        const finish = ramp(t, word.timeMs, word.endMs - word.timeMs)
         const lead = word.index === phrase.hero
-        const x = chat || ink || lead ? 0 : side * (1 - p) * 36
-        const y = (1 - p) * (chat ? 24 : ink ? 42 : lead ? 95 : 56)
         if (motion !== 'Auto') paintEntrance(glyph, word, t, speed, motion, reduced)
-        else paint(glyph, Math.min(1, p * 1.6), `translate(${x}%,${y}%)`)
-        if (wash) wash.style.clipPath = `inset(0 ${100 - finish * 100}% 0 0)`
+        else if (theme === 'kinetic' && lead) {
+          const pose = kineticEmphasis(word, t, speed, reduced)
+          paint(glyph, pose.opacity, pose.transform)
+          if (stroke) stroke.style.clipPath = `inset(0 ${100 - pose.stroke * 100}% 0 0)`
+        } else {
+          const p = reveal(word, t, speed, reduced)
+          const x = chat || ink ? 0 : side * (1 - p) * 36
+          const y = (1 - p) * (chat ? 24 : ink ? 42 : 56)
+          paint(glyph, Math.min(1, p * 1.6), `translate(${x}%,${y}%)`)
+        }
+        if (wash) {
+          const finish = reduced ? Number(t >= word.timeMs) : ramp(t, word.timeMs, word.endMs - word.timeMs)
+          wash.style.clipPath = `inset(0 ${100 - finish * 100}% 0 0)`
+        }
       })
     }
   }
@@ -236,6 +266,7 @@ export const MotionStage = memo(function MotionStage(props: Props) {
     refresh()
     const observer = new ResizeObserver(refresh)
     if (theme === 'thread') stage.querySelectorAll('.reply').forEach(el => observer.observe(el))
+    if (theme === 'kinetic') stage.querySelectorAll('.typeset').forEach(el => observer.observe(el))
     media.addEventListener('change', refresh)
     const stop = clock.subscribe(draw)
     return () => {

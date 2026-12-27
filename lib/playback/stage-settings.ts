@@ -15,6 +15,7 @@ export const themeOptions = [
   { id: 'ocean', label: 'Ocean' },
   { id: 'aurora', label: 'Aurora' },
   { id: 'ride', label: 'Night Ride' },
+  { id: 'koi', label: 'Koi Pond' },
 ] as const
 
 export type StageTheme = typeof themeOptions[number]['id']
@@ -22,8 +23,10 @@ export type StageTheme = typeof themeOptions[number]['id']
 
 
 export const particleStyles = ['Auto', 'Stars', 'Bubbles', 'Sparks'] as const
+export const pondLights = ['Jade', 'Dusk', 'Moonlight'] as const
 
 export interface StageSettings {
+  pondLight: typeof pondLights[number]
   particleStyle: typeof particleStyles[number]
   theme: StageTheme
   // Each scene can follow the album cover (null) or hold its own color pair.
@@ -46,6 +49,7 @@ export interface StageSettings {
 }
 
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
+  pondLight: 'Jade',
   theme: 'constellation',
   afterglow: null,
   aurora: null,
@@ -86,6 +90,7 @@ export function loadStageSettings(): StageSettings {
       ...DEFAULT_STAGE_SETTINGS,
       ...parsed,
       theme: themeOptions.find(option => option.id === parsed.theme)?.id ?? DEFAULT_STAGE_SETTINGS.theme,
+      pondLight: pondLights.find(light => light === parsed.pondLight) ?? DEFAULT_STAGE_SETTINGS.pondLight,
       frameLimit: parsed.frameLimit === 60 || parsed.frameLimit === 120 ? parsed.frameLimit : 'uncapped',
       showFps: parsed.showFps === true,
       afterglow: readPalette(parsed.afterglow),

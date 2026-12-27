@@ -114,6 +114,23 @@ export const ease = (x: number) => 1 - (1 - x) ** 4
 export const ramp = (t: number, start: number, duration: number) =>
   progressBetween(start, start + duration, t)
 
+// Keep the word intact for joined scripts. The lift anticipates the cue slightly,
+// then the letters stretch and settle while the underline follows the vocal.
+export function kineticEmphasis(word: Token, time: number, speed: number, reduced: boolean) {
+  const duration = Math.max(1, word.endMs - word.timeMs)
+  const span = Math.min(480 / speed, duration)
+  const progress = reduced ? Number(time >= word.timeMs) : ramp(time, word.timeMs - span * .16, span)
+  const lift = ease(Math.min(1, progress / .64))
+  const stretch = 1 - smooth(Math.abs(progress - .4) / (progress < .4 ? .4 : .6))
+  const stroke = reduced ? progress : smooth(ramp(time, word.timeMs + span * .2,
+    Math.min(duration * .74, 620 / speed)))
+  return {
+    opacity: Math.min(1, lift * 1.5),
+    transform: progress === 1 ? '' : `translateY(${(1 - lift) * 104}%) scale(${.78 + .22 * lift},${.72 + .28 * lift + .095 * stretch})`,
+    stroke,
+  }
+}
+
 export function handoff(phrases: Phrase[], i: number, t: number, speed: number) {
   const at = phrases[i].timeMs
   const before = at - (phrases[i - 1]?.timeMs ?? at - 1000)

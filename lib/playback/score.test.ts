@@ -1,7 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import { activeLineIndex, PlaybackClock } from './clock'
 import { previewSnapshot } from './preview'
-import { camera, compose, envelope, handoff } from './score'
+import { camera, compose, envelope, handoff, kineticEmphasis } from './score'
+
+describe('Kinetic Type emphasis', () => {
+  const [word] = compose([{ timeMs: 1000, text: 'lights' }], 2100, 6).tokens
+
+  it('restores the exact entrance and brush position after a backward seek', () => {
+    const sample = (time: number) => kineticEmphasis(word, time, 1, false)
+    const mid = sample(1200)
+    expect(mid.stroke).toBeGreaterThan(0)
+    expect(mid.stroke).toBeLessThan(1)
+    expect(mid.transform).not.toBe('')
+    expect(sample(word.endMs)).toEqual({ opacity: 1, transform: '', stroke: 1 })
+    expect(sample(800)).toMatchObject({ opacity: 0, stroke: 0 })
+    expect(sample(1200)).toEqual(mid)
+  })
+
+  it('finishes inside even a short cue at the slowest speed', () => {
+    const short = { ...word, endMs: 1080 }
+    expect(kineticEmphasis(short, 1080, .6, false)).toEqual({ opacity: 1, transform: '', stroke: 1 })
+    expect(kineticEmphasis(word, 1250, 1.6, false).stroke)
+      .toBeGreaterThan(kineticEmphasis(word, 1250, .6, false).stroke)
+  })
+
+  it('shows the settled emphasis exactly on cue with reduced motion', () => {
+    expect(kineticEmphasis(word, 999, 1, true)).toMatchObject({ opacity: 0, stroke: 0 })
+    expect(kineticEmphasis(word, 1000, 1, true)).toEqual({ opacity: 1, transform: '', stroke: 1 })
+  })
+})
 
 describe('shared playback score', () => {
   it('retains native onsets and joins syllables without stretching words over the next cue', () => {

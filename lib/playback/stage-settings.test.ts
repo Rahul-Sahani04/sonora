@@ -52,6 +52,14 @@ describe('stage settings defaults', () => {
     expect(loadStageSettings()).toMatchObject({ theme: 'constellation', ink: null, aurora: null })
   })
 
+  it('restores Koi Pond lighting and falls back to Jade for unknown presets', () => {
+    const stored = { theme: 'koi', pondLight: 'Moonlight', typography: { koi: { animation: 'Karaoke' } } }
+    vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify(stored) } })
+    expect(loadStageSettings()).toMatchObject(stored)
+    stored.pondLight = 'invalid'
+    expect(loadStageSettings()).toMatchObject({ theme: 'koi', pondLight: 'Jade' })
+  })
+
   it('ignores malformed frame settings', () => {
     vi.stubGlobal('window', {
       localStorage: { getItem: () => JSON.stringify({ frameLimit: -1, showFps: 'false' }) },

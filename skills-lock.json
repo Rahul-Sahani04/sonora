@@ -56,6 +56,13 @@
       "source": "Leonxlnx/taste-skill",
       "sourceType": "github"
     },
+    "generative-illustration": {
+      "commit": "0663e9c405ebb3d9f06bdfbe212ab977a096ddd5",
+      "computedHash": "48382f7a6015a651c28ebbfd3520a3114407e4ead44c3688a074d5f2b079c9a6",
+      "skillPath": "skills/generative-illustration/SKILL.md",
+      "source": "iart-ai/generative-illustration-skills",
+      "sourceType": "github"
+    },
     "glassmorphism": {
       "commit": "4aeef54b92e68befcc13c78474921daffb879e81",
       "computedHash": "cfffd9c1296ce1c3801fbfa47e623d2ab577e23ebb8c48fb83fa262cd50cc2a7",
@@ -138,6 +145,20 @@
       "computedHash": "3a6263db7692f53f1718bc95e68cedbcd11dabf0f74aca07da1031d5ea204a93",
       "skillPath": "skills/improve-animations/SKILL.md",
       "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "javascript-animation": {
+      "commit": "096fc18e7db291ea4e00f124df5da370113156b6",
+      "computedHash": "c1fa5b33e26da174db6ab10b7a831fa13b96e5fd2aa8469bc72211633bef6b11",
+      "skillPath": "skills/javascript-animation/SKILL.md",
+      "source": "iart-ai/javascript-animation-skills",
+      "sourceType": "github"
+    },
+    "kinetic-typography": {
+      "commit": "d87bc83a5f143e6277738d6745b238aae408751d",
+      "computedHash": "700a13702481f1345e29c2c4a918f52826032774aa2036711d4c0ee0fa9a5f2e",
+      "skillPath": "skills/kinetic-typography/SKILL.md",
+      "source": "iart-ai/kinetic-typography-skills",
       "sourceType": "github"
     },
     "lottie-animation": {

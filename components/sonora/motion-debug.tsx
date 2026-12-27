@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import type { Score } from '@/lib/playback/score'
 
@@ -13,13 +13,10 @@ export function MotionDebug({ score, clock, theme, preview, playing, duration, t
   duration: number
   transport: (position: number, play: boolean, rate: number) => void
 }) {
-  const [enabled, enable] = useState(false)
   const output = useRef<HTMLOutputElement>(null)
   const slider = useRef<HTMLInputElement>(null)
   const rate = useRef(1)
-  useEffect(() => enable(new URLSearchParams(location.search).has('motion')), [])
   useEffect(() => {
-    if (!enabled) return
     let start = performance.now()
     let frames = 0
     return clock.subscribe((time, frame) => {
@@ -38,9 +35,8 @@ export function MotionDebug({ score, clock, theme, preview, playing, duration, t
       start = frame
       frames = 0
     })
-  }, [enabled, clock, score, theme])
-  if (!enabled) return null
-  return <aside className="motion-debug">
+  }, [clock, score, theme])
+  return <aside className="motion-debug" aria-label="Motion tools">
     <output ref={output} />
     {preview && <>
       <button onClick={() => transport(clock.positionMs(), !playing, rate.current)}>{playing ? 'Pause' : 'Play'}</button>

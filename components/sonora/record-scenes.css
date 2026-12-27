@@ -265,3 +265,25 @@
 }
 [data-font=sans] .scene-aurora .scene-line { font-family: var(--font-instrument), Georgia, serif; }
 .scene-aurora .sounding { color: color-mix(in srgb, var(--ink-end) 36%, white); }
+
+.stage-koi, .sample-koi { background: radial-gradient(ellipse, #061d24, #18645e); }
+.pond { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sonora-shell .stage-koi .scene-koi .scene-line {
+  --size: min(6.45cqw, 12cqh);
+  width: 59%;
+  justify-content: var(--type-align, center);
+  text-align: var(--type-align, center);
+  justify-self: center;
+  font-weight: 550;
+  color: #fffae9;
+  line-height: 1.13;
+  letter-spacing: -.026em;
+  text-shadow: 0 .04em .18em #001513, 0 0 .45em #001c1c;
+}
+.scene-koi [data-hero=true] { font-style: italic; }
+.sonora-shell[data-animation=Auto][data-effect=Auto] .scene-koi .sounding {
+  color: color-mix(in srgb, var(--signal) 42%, #fff4bf);
+}
+@container (aspect-ratio < 1) {
+  .sonora-shell .stage-koi .scene-koi .scene-line { --size: min(10cqw, 7cqh); width: 58%; }
+}

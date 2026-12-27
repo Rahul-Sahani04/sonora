@@ -25,7 +25,7 @@ export const faces = {
 export const sceneFaces: Record<StageTheme, keyof typeof faces> = {
   constellation: 'space', thread: 'inter', kinetic: 'archivo', ink: 'dm',
   afterglow: 'bodoni', vinyl: 'playfair', polaroid: 'caveat', ocean: 'instrument',
-  aurora: 'cormorant', ride: 'pixel',
+  aurora: 'cormorant', ride: 'pixel', koi: 'cormorant',
 }
 
 export const animations = ['Auto', 'Fade', 'Reveal', 'Bounce', 'Pulse', 'Typewriter', 'Karaoke'] as const

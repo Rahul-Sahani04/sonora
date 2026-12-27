@@ -1,6 +1,6 @@
 'use client'
 
-import { AudioLines, Check, Disc3, ListMusic, Maximize, Minimize, Pause, Play, VolumeX } from 'lucide-react'
+import { AudioLines, Check, Disc3, ListMusic, Maximize, Minimize } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import { loadEmojiIndex } from '@/lib/playback/lyric-accents'
@@ -9,6 +9,7 @@ import { gradients } from '@/lib/playback/afterglow-palette'
 import { printColors, useAfterglowColors } from './use-afterglow-colors'
 import { Afterglow } from './afterglow'
 import { RecordScenes } from './record-scenes'
+import { KoiPond } from './koi/pond'
 import { MotionStage } from './motion-stage'
 import { MotionDebug } from './motion-debug'
 import {
@@ -49,6 +50,7 @@ export function LyricStudio() {
   const fonts = useLocalFonts()
   const type = typeFor(settings)
   const face = type.face === 'auto' ? sceneFaces[theme] : type.face
+  const [motionTools, setMotionTools] = useState(false)
   const [controlsOpen, setControlsOpen] = useState(false)
   const [lyricsOpen, setLyricsOpen] = useState(false)
   const lyricsTrigger = useRef<HTMLButtonElement>(null)
@@ -220,6 +222,11 @@ export function LyricStudio() {
             sample={score.phrases[Math.max(0, activeLineIndex(score.phrases, songTimeMs))]?.text || 'We left the lights on'}
             trackOffset={connected && hasLyrics ? lyrics.offsetMs : undefined}
             onTrackOffset={setOffset}
+            motionTools={motionTools}
+            onMotionToolsChange={enabled => {
+              setMotionTools(enabled)
+              if (!enabled && preview) transport(clock.positionMs(), true, 1)
+            }}
             open={controlsOpen}
             onToggle={() => setControlsOpen((prev) => !prev)}
             onClose={closeControls}
@@ -241,7 +248,7 @@ export function LyricStudio() {
             ref={fullscreen.stage} tabIndex={-1}
             onDoubleClick={fullscreen.toggle}
             onClick={fullscreen.active ? fullscreen.revealExit : undefined}>
-            <StageCanvas
+            {theme === 'koi' ? <KoiPond score={score} clock={clock} settings={settings} /> : <StageCanvas
               theme={theme}
               accent={settings.accent}
               gradient={palette.colors}
@@ -252,12 +259,12 @@ export function LyricStudio() {
               particleStyle={settings.particleStyle}
               particleIntensity={settings.particles}
               motionSpeed={settings.motionSpeed}
-            />
+            />}
             <div className="stage-grid" aria-hidden="true" />
             {hasSong && hasLyrics ? (
               theme === 'afterglow'
                 ? <Afterglow key={lyrics.trackId + type.animation} score={score} clock={clock} settings={settings} />
-                : theme === 'vinyl' || theme === 'polaroid' || theme === 'ocean' || theme === 'ride' || theme === 'aurora'
+                : theme === 'vinyl' || theme === 'polaroid' || theme === 'ocean' || theme === 'ride' || theme === 'aurora' || theme === 'koi'
                   ? <RecordScenes cover={preview ? '/polaroid/1.jpg' : palette.url} key={lyrics.trackId + theme + type.animation} theme={theme} score={score}
                     clock={clock} settings={settings} />
                   : <MotionStage key={lyrics.trackId + theme + type.animation} score={score} track={lyrics.trackId}
@@ -280,18 +287,6 @@ export function LyricStudio() {
             )}
           </div>
 
-          {preview && !fullscreen.active && (
-            <div className="preview-bar">
-              <button type="button" aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
-                onClick={() => transport(clock.positionMs(), !isPlaying, 1)}>
-                {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
-              </button>
-              <span>{formatTime(songTimeMs)}</span>
-              <PreviewSeek clock={clock} duration={durationMs} playing={isPlaying} transport={transport} />
-              <span>{formatTime(durationMs)}</span>
-              <span className="silent"><VolumeX size={16} /> Silent preview</span>
-            </div>
-          )}
           {lyricsOpen && (
             <LyricsPanel trackId={snapshot?.trackId} clock={clock}
               lines={hasSong && hasLyrics && lyrics.trackId === snapshot?.trackId ? lines : undefined}
@@ -301,7 +296,7 @@ export function LyricStudio() {
               }} />
           )}
         </div>
-        {process.env.NODE_ENV === 'development' && snapshot && (
+        {process.env.NODE_ENV === 'development' && motionTools && snapshot && (
           <MotionDebug clock={clock} score={score} theme={theme} preview={preview}
             playing={isPlaying} duration={durationMs} transport={transport} />
         )}
@@ -415,31 +410,6 @@ function FpsMeter({ clock }: { clock: PlaybackClock }) {
     })
   }, [clock])
   return fps ?? '–'
-}
-
-function PreviewSeek({ clock, duration, playing, transport }: {
-  clock: PlaybackClock
-  duration: number
-  playing: boolean
-  transport: (position: number, playing: boolean, rate: number) => void
-}) {
-  const slider = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    const input = slider.current!
-    let painted = -1
-    const sync = () => {
-      const time = Math.floor(clock.positionMs() / 100) * 100
-      if (time === painted) return
-      painted = time
-      input.value = String(time)
-      input.style.setProperty('--progress', time / duration * 100 + '%')
-      input.setAttribute('aria-valuetext', formatTime(time))
-    }
-    sync()
-    return clock.subscribe(sync)
-  }, [clock, duration])
-  return <input ref={slider} className="seek-slider" type="range" min="0" max={duration}
-    step="100" aria-label="Preview position" onChange={event => transport(event.target.valueAsNumber, playing, 1)} />
 }
 
 const ProgressRail = memo(function ProgressRail({
