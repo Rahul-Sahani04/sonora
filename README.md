@@ -6,6 +6,8 @@
 
 <p align="center">Lyrics in motion for Spotify on macOS and Windows.</p>
 
+**[Download the latest release](https://github.com/Rahul-Sahani04/sonora/releases/latest)**
+
 [Features](#features) · [Use SONORA](#use-sonora) · [Develop locally](#develop-locally) · [Project layout](#project-layout) · [Troubleshooting](#troubleshooting)
 
 SONORA is a desktop lyric visualizer that follows the track playing in the Spotify desktop app. Start a song in Spotify and SONORA displays the lyrics in sync as you play, pause, or seek. Spotify handles audio playback. SONORA reads the local playback session without a separate Spotify login or API key.
