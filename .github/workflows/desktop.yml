@@ -1,7 +1,7 @@
 name: Desktop release builds
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths:
       - src-tauri/tauri.conf.json
       - src-tauri/tauri.windows.conf.json
