@@ -9,3 +9,5 @@ Photographs from Unsplash, licensed under https://unsplash.com/license
 7.jpg  https://images.unsplash.com/photo-1473116763249-2faaef81ccda
 
 Caveat SemiBold by The Caveat Project Authors, via Fontsource (see OFL.txt).
+
+Desk and instant photographs 8–11 generated with OpenAI ImageGen for SONORA.

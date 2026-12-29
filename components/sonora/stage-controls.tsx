@@ -1,29 +1,53 @@
 'use client'
 
-import { RotateCcw, SlidersHorizontal, Type, X } from 'lucide-react'
+import { Images, MoonStar, RotateCcw, SlidersHorizontal, Sun, Sunrise, Sunset, Type, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { gradients, type Palette } from '@/lib/playback/afterglow-palette'
 import type { StageAccent } from './stage-canvas'
 import {
-  DEFAULT_STAGE_SETTINGS, particleStyles, pondLights,
-  type StageSettings,
+  DEFAULT_STAGE_SETTINGS, filmStocks, particleStyles, pondLights,
+  type PondLight, type StageSettings,
 } from '@/lib/playback/stage-settings'
 
 import { printColors } from './use-afterglow-colors'
 import { LyricDiagnostics } from './lyric-diagnostics'
 import { TypographyPanel, type TypeProps } from './typography-panel'
+import { pondColors } from './koi/garden'
 
 interface StageControlsProps extends TypeProps {
   palette?: { key: 'afterglow' | 'aurora' | 'ink'; colors: Palette; fromCover: boolean }
   trackOffset?: number
   onTrackOffset: (offset: number) => Promise<void>
+  photos: string[]
+  onPhotosChange: (photos: string[]) => void
   motionTools: boolean
   onMotionToolsChange: (enabled: boolean) => void
   open: boolean
   onToggle: () => void
   onClose: () => void
   accentOptions: { id: StageAccent; label: string; swatch: string }[]
+}
+
+const lightIcons = { Day: Sunrise, Afternoon: Sun, Evening: Sunset, Night: MoonStar }
+
+export function PondLights({ selected, onSelect, compact = false }: {
+  selected: PondLight
+  onSelect: (light: PondLight) => void
+  compact?: boolean
+}) {
+  return <div className={compact ? 'accent-swatches pond-shortcuts' : 'pond-options'}
+    role="group" aria-label="Time of day">
+    {pondLights.map(light => {
+      const Icon = lightIcons[light]
+      return <button key={light} type="button" className="pond-option"
+        style={{ '--pond-color': pondColors[light].highlight } as CSSProperties}
+        title={light} aria-label={light} aria-pressed={selected === light} onClick={() => onSelect(light)}>
+        <Icon size={17} aria-hidden />
+        {!compact && light}
+      </button>
+    })}
+  </div>
 }
 
 export function GradientSwatches({ selected, onSelect, ink }: {
@@ -42,7 +66,7 @@ export function GradientSwatches({ selected, onSelect, ink }: {
 }
 
 export const StageControls = memo(function StageControls({
-  palette, fonts, sample,
+  palette, fonts, sample, photos, onPhotosChange,
   trackOffset,
   onTrackOffset,
   motionTools,
@@ -69,6 +93,7 @@ export const StageControls = memo(function StageControls({
     }
   }
 
+  const files = useRef<HTMLInputElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
 
   const trigger = useRef<HTMLButtonElement>(null)
@@ -150,6 +175,7 @@ export const StageControls = memo(function StageControls({
                 aria-label="Reset defaults"
                 onClick={() => {
                   if (motionTools) onMotionToolsChange(false)
+                  if (settings.theme === 'polaroid') onPhotosChange([])
                   onChange({ ...DEFAULT_STAGE_SETTINGS, theme: settings.theme, typography: settings.typography, presets: settings.presets })
                 }}
               >
@@ -169,18 +195,42 @@ export const StageControls = memo(function StageControls({
 
           {typing ? <TypographyPanel fonts={fonts} sample={sample} settings={settings} onChange={onChange} /> : <>
           <LyricDiagnostics />
-          {settings.theme === 'koi' && (
+          {settings.theme === 'polaroid' && (
             <div className="controls-section">
-              <span className="controls-row-label">Pond light</span>
-              <div className="controls-segmented" role="group" aria-label="Pond light">
-                {pondLights.map(light => <button key={light} type="button"
-                  aria-pressed={settings.pondLight === light}
-                  className={`controls-seg-btn ${settings.pondLight === light ? 'is-active' : ''}`}
-                  onClick={() => patch('pondLight', light)}>{light}</button>)}
+              <span className="controls-row-label">Film stock</span>
+              <div className="controls-segmented" role="group" aria-label="Film stock">
+                {filmStocks.map(stock => <button key={stock} type="button"
+                  aria-pressed={settings.filmStock === stock}
+                  className={`controls-seg-btn ${settings.filmStock === stock ? 'is-active' : ''}`}
+                  onClick={() => patch('filmStock', stock)}>{stock}</button>)}
               </div>
+              <div className="print-picker">
+                <input hidden type="file" multiple accept="image/jpeg,image/png,image/webp,image/avif"
+                  ref={files} onChange={event => {
+                    const selected = Array.from(event.target.files ?? []).filter(file =>
+                      ['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.type))
+                    if (selected.length) onPhotosChange(selected.map(file => URL.createObjectURL(file)))
+                    event.target.value = ''
+                  }} />
+                <button type="button" className="controls-seg-btn" onClick={() => files.current?.click()}>
+                  <Images size={15} aria-hidden />{photos.length ? 'Replace photos' : 'Choose photos'}
+                </button>
+                {photos.length > 0 && <button type="button" className="controls-seg-btn"
+                  onClick={() => onPhotosChange([])}>Use originals</button>}
+              </div>
+              <span className="controls-hint" role="status">
+                {photos.length > 0 && `${photos.length} selected. `}
+                Photos stay on this device until you reload.
+                {photos.length > 0 && photos.length < 3 && ' Original photos fill the remaining spaces.'}
+              </span>
             </div>
           )}
-          {palette ? (
+          {settings.theme === 'koi' ? (
+            <div className="controls-section">
+              <span className="controls-row-label">Time of day</span>
+              <PondLights selected={settings.pondLight} onSelect={light => patch('pondLight', light)} />
+            </div>
+          ) : palette ? (
             <div className="controls-section">
               <div className="controls-row-label">
                 <span>Scene gradient</span>
@@ -206,10 +256,10 @@ export const StageControls = memo(function StageControls({
           ) : <>
           <div className="controls-section">
             <div className="controls-row-label">
-              <span>Glow Accent</span>
+              <span>{settings.theme === 'polaroid' ? 'Ink accent' : 'Glow Accent'}</span>
               <span className="controls-value">{settings.accent}</span>
             </div>
-            <div className="controls-swatches" role="group" aria-label="Glow color">
+            <div className="controls-swatches" role="group" aria-label={settings.theme === 'polaroid' ? 'Ink accent' : 'Glow color'}>
               {accentOptions.map((opt) => (
                 <button
                   key={opt.id}
@@ -248,7 +298,7 @@ export const StageControls = memo(function StageControls({
           <div className="controls-section">
             <label className="controls-slider-label">
               <span className="controls-row-label">
-                <span>{settings.theme === 'koi' ? 'Reflected light' : 'Edge Glow'}</span>
+                <span>{settings.theme === 'koi' ? 'Reflected light' : settings.theme === 'polaroid' ? 'Light leaks' : 'Edge Glow'}</span>
                 <span className="controls-value">{Math.round(settings.edgeGlow * 100)}%</span>
               </span>
               <input
@@ -263,7 +313,7 @@ export const StageControls = memo(function StageControls({
 
             <label className="controls-slider-label">
               <span className="controls-row-label">
-                <span>{settings.theme === 'koi' ? 'Petals and pollen' : 'Particles'}</span>
+                <span>{settings.theme === 'koi' ? 'Petals and pollen' : settings.theme === 'polaroid' ? 'Dust in sunlight' : 'Particles'}</span>
                 <span className="controls-value">{Math.round(settings.particles * 100)}%</span>
               </span>
               <input
@@ -380,7 +430,7 @@ export const StageControls = memo(function StageControls({
             )}
           </div>
 
-          <div className="controls-section controls-toggles">
+          {settings.theme !== 'polaroid' && <div className="controls-section controls-toggles">
             <button
               type="button"
               role="switch"
@@ -413,7 +463,7 @@ export const StageControls = memo(function StageControls({
               <span>Kinetic Word Fill</span>
               <i className="toggle-pill" aria-hidden="true"><b /></i>
             </button>
-          </div>
+          </div>}
 
           <div className="controls-section controls-toggles">
             <span className="controls-section-title">Developer</span>

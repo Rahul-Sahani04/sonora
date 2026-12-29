@@ -8,8 +8,10 @@ import { compose } from '@/lib/playback/score'
 import { gradients } from '@/lib/playback/afterglow-palette'
 import { printColors, useAfterglowColors } from './use-afterglow-colors'
 import { Afterglow } from './afterglow'
+import { Polaroid } from './polaroid'
 import { RecordScenes } from './record-scenes'
 import { KoiPond } from './koi/pond'
+import { pondColors } from './koi/garden'
 import { MotionStage } from './motion-stage'
 import { MotionDebug } from './motion-debug'
 import {
@@ -27,7 +29,7 @@ import './typography.css'
 import { StageCanvas, type StageAccent } from './stage-canvas'
 import { useStageFullscreen } from './use-stage-fullscreen'
 import { StylePreview } from './style-preview'
-import { GradientSwatches, StageControls } from './stage-controls'
+import { GradientSwatches, PondLights, StageControls } from './stage-controls'
 import { LyricsPanel } from './lyrics-panel'
 
 const ACCENT_OPTIONS: { id: StageAccent; label: string; swatch: string }[] = [
@@ -48,6 +50,9 @@ export function LyricStudio() {
   const [settings, setSettings] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS)
   const { theme } = settings
   const fonts = useLocalFonts()
+  // Keep local file handles out of persisted settings and release replaced rolls.
+  const [photos, setPhotos] = useState<string[]>([])
+  useEffect(() => () => photos.forEach(url => URL.revokeObjectURL(url)), [photos])
   const type = typeFor(settings)
   const face = type.face === 'auto' ? sceneFaces[theme] : type.face
   const [motionTools, setMotionTools] = useState(false)
@@ -160,6 +165,7 @@ export function LyricStudio() {
       data-custom={type.face !== 'auto' || theme !== 'afterglow'}
       data-show-grid={settings.showGrid ? 'true' : 'false'}
       style={{
+        '--signal': theme === 'koi' ? pondColors[settings.pondLight].highlight : undefined,
         '--lyric-scale': type.scale,
         '--type-face': family(face),
         '--type-accent': type.emphasis !== 'auto' ? family(type.emphasis) : undefined,
@@ -186,7 +192,10 @@ export function LyricStudio() {
             : connected ? 'Waiting for Spotify' : 'Desktop app required'}</div>
         </div>
         <div className="mode-tools">
-          {paletteKey ? (
+          {theme === 'koi' ? (
+            <PondLights compact selected={settings.pondLight}
+              onSelect={pondLight => updateSettings({ ...settings, pondLight })} />
+          ) : paletteKey ? (
             <div className="accent-swatches" role="group" aria-label="Scene gradient">
               <button type="button" className="cover-color" aria-label="Use album colors"
                 title={palette.fromCover ? 'Using album colors' : 'Use album colors when available'}
@@ -197,7 +206,7 @@ export function LyricStudio() {
               <GradientSwatches ink={theme === 'ink'} selected={manual}
                 onSelect={colors => updateSettings({ ...settings, [paletteKey]: colors })} />
             </div>
-          ) : <div className="accent-swatches" role="group" aria-label="Stage glow color">
+          ) : <div className="accent-swatches" role="group" aria-label={theme === 'polaroid' ? 'Ink accent' : 'Stage glow color'}>
             {ACCENT_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -219,6 +228,8 @@ export function LyricStudio() {
           <StageControls
             palette={paletteKey ? { ...palette, key: paletteKey } : undefined}
             fonts={fonts}
+            photos={photos}
+            onPhotosChange={setPhotos}
             sample={score.phrases[Math.max(0, activeLineIndex(score.phrases, songTimeMs))]?.text || 'We left the lights on'}
             trackOffset={connected && hasLyrics ? lyrics.offsetMs : undefined}
             onTrackOffset={setOffset}
@@ -248,7 +259,7 @@ export function LyricStudio() {
             ref={fullscreen.stage} tabIndex={-1}
             onDoubleClick={fullscreen.toggle}
             onClick={fullscreen.active ? fullscreen.revealExit : undefined}>
-            {theme === 'koi' ? <KoiPond score={score} clock={clock} settings={settings} /> : <StageCanvas
+            {theme === 'koi' ? <KoiPond score={score} clock={clock} settings={settings} /> : theme !== 'polaroid' && <StageCanvas
               theme={theme}
               accent={settings.accent}
               gradient={palette.colors}
@@ -264,11 +275,13 @@ export function LyricStudio() {
             {hasSong && hasLyrics ? (
               theme === 'afterglow'
                 ? <Afterglow key={lyrics.trackId + type.animation} score={score} clock={clock} settings={settings} />
-                : theme === 'vinyl' || theme === 'polaroid' || theme === 'ocean' || theme === 'ride' || theme === 'aurora' || theme === 'koi'
-                  ? <RecordScenes cover={preview ? '/polaroid/1.jpg' : palette.url} key={lyrics.trackId + theme + type.animation} theme={theme} score={score}
-                    clock={clock} settings={settings} />
-                  : <MotionStage key={lyrics.trackId + theme + type.animation} score={score} track={lyrics.trackId}
-                    clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
+                : theme === 'polaroid'
+                  ? <Polaroid photos={photos} key={lyrics.trackId + type.animation} score={score} clock={clock} settings={settings} />
+                  : theme === 'vinyl' || theme === 'ocean' || theme === 'ride' || theme === 'aurora' || theme === 'koi'
+                    ? <RecordScenes cover={preview ? '/polaroid/1.jpg' : palette.url} key={lyrics.trackId + theme + type.animation} theme={theme} score={score}
+                      clock={clock} settings={settings} />
+                    : <MotionStage key={lyrics.trackId + theme + type.animation} score={score} track={lyrics.trackId}
+                      clock={clock} settings={settings} theme={theme} accentsReady={accentsReady} />
             ) : (
               <StageMessage title={emptyState.title} detail={emptyState.detail} />
             )}

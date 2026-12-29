@@ -8,7 +8,7 @@
 
 **[Download the latest release](https://github.com/Rahul-Sahani04/sonora/releases/latest)**
 
-[Features](#features) · [Use SONORA](#use-sonora) · [Develop locally](#develop-locally) · [Project layout](#project-layout) · [Troubleshooting](#troubleshooting)
+[Features](#features) · [Scene previews](#scene-previews) · [Use SONORA](#use-sonora) · [Develop locally](#develop-locally) · [Project layout](#project-layout) · [Troubleshooting](#troubleshooting)
 
 SONORA is a desktop lyric visualizer that follows the track playing in the Spotify desktop app. Start a song in Spotify and SONORA displays the lyrics in sync as you play, pause, or seek. Spotify handles audio playback. SONORA reads the local playback session without a separate Spotify login or API key.
 
@@ -21,6 +21,24 @@ SONORA is a desktop lyric visualizer that follows the track playing in the Spoti
 | Stage and typography controls | Adjust colors, particles, motion speed, frame rate, and lyric styling. Import a `.ttf`, `.otf`, or `.woff2` font and save typography presets on your device. |
 | Timing adjustments | Nudge lyrics earlier or later for all songs or for the current track. SONORA remembers both offsets across sessions. |
 | Cached lyrics | Reuse previously matched lyrics offline. New lookups use LRCLIB, LiriQo, Better Lyrics, and AMLL when a Spotify track ID is available. |
+
+## Scene previews
+
+These updates are available on `main`. Try them in the [browser preview](#browser-preview) before the next desktop release.
+
+### Koi Pond
+
+Choose **Day**, **Afternoon**, **Evening**, or **Night** from the toolbar or **Customize → Stage → Time of day**. The water, reflections, petals, and lyric highlights change together. SONORA remembers your choice separately from the accent color in other scenes.
+
+![Koi Pond in daylight, golden afternoon light, coral evening light, and blue moonlight, from top left to bottom right](docs/koi-times.jpg)
+
+### Polaroid
+
+Photos develop as the lyrics change, with handwritten captions that fill in word by word. Under **Customize → Stage**, choose **Classic**, **Sunfade**, or **Mono** film and adjust the light leaks and dust.
+
+Select **Choose photos** to use your own images. They stay on your device and clear when you reload. Select **Use originals** to switch back to the bundled photos at any time.
+
+![Three instant prints on a wooden desk with the current lyric handwritten below a cabin lit by string lights](docs/polaroid.jpg)
 
 ## Use SONORA
 

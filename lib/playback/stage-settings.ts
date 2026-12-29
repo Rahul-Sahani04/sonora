@@ -23,10 +23,13 @@ export type StageTheme = typeof themeOptions[number]['id']
 
 
 export const particleStyles = ['Auto', 'Stars', 'Bubbles', 'Sparks'] as const
-export const pondLights = ['Jade', 'Dusk', 'Moonlight'] as const
+export const filmStocks = ['Classic', 'Sunfade', 'Mono'] as const
+export const pondLights = ['Day', 'Afternoon', 'Evening', 'Night'] as const
+export type PondLight = typeof pondLights[number]
 
 export interface StageSettings {
-  pondLight: typeof pondLights[number]
+  filmStock: typeof filmStocks[number]
+  pondLight: PondLight
   particleStyle: typeof particleStyles[number]
   theme: StageTheme
   // Each scene can follow the album cover (null) or hold its own color pair.
@@ -49,7 +52,8 @@ export interface StageSettings {
 }
 
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
-  pondLight: 'Jade',
+  filmStock: 'Classic',
+  pondLight: 'Day',
   theme: 'constellation',
   afterglow: null,
   aurora: null,
@@ -72,6 +76,14 @@ export const DEFAULT_STAGE_SETTINGS: StageSettings = {
 
 const STORAGE_KEY = 'sonora.stageSettings.v1'
 
+function readPondLight(value: unknown): PondLight {
+  // Preserve the closest lighting for existing installations.
+  if (value === 'Jade') return 'Day'
+  if (value === 'Dusk') return 'Evening'
+  if (value === 'Moonlight') return 'Night'
+  return pondLights.find(light => light === value) ?? DEFAULT_STAGE_SETTINGS.pondLight
+}
+
 export function loadStageSettings(): StageSettings {
   if (typeof window === 'undefined') return DEFAULT_STAGE_SETTINGS
   try {
@@ -90,7 +102,8 @@ export function loadStageSettings(): StageSettings {
       ...DEFAULT_STAGE_SETTINGS,
       ...parsed,
       theme: themeOptions.find(option => option.id === parsed.theme)?.id ?? DEFAULT_STAGE_SETTINGS.theme,
-      pondLight: pondLights.find(light => light === parsed.pondLight) ?? DEFAULT_STAGE_SETTINGS.pondLight,
+      filmStock: filmStocks.find(stock => stock === parsed.filmStock) ?? DEFAULT_STAGE_SETTINGS.filmStock,
+      pondLight: readPondLight(parsed.pondLight),
       frameLimit: parsed.frameLimit === 60 || parsed.frameLimit === 120 ? parsed.frameLimit : 'uncapped',
       showFps: parsed.showFps === true,
       afterglow: readPalette(parsed.afterglow),

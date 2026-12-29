@@ -8,7 +8,7 @@ import { typeFor } from '@/lib/playback/typography'
 import { paintEntrance, wordText } from './word-motion'
 import './record-scenes.css'
 
-export type RecordScene = 'vinyl' | 'polaroid' | 'ocean' | 'ride' | 'aurora' | 'koi'
+export type RecordScene = 'vinyl' | 'ocean' | 'ride' | 'aurora' | 'koi'
 
 interface Props {
   theme: RecordScene
@@ -16,18 +16,6 @@ interface Props {
   score: Score
   clock: PlaybackClock
   settings: StageSettings
-}
-
-const photoSequence = [0, 1, 3, 7, 4, 5, 2, 6]
-
-function photograph(phrases: Phrase[], index: number) {
-  const line = phrases[index]?.text ?? ''
-  if (/\bparis\b/i.test(line)) return 4
-  if (/\b(stars?|galaxy|moon)\b/i.test(line)) return 2
-  if (/\b(sea|ocean|beach|waves?)\b/i.test(line)) return 7
-  if (/\b(road|drive|highway)\b/i.test(line)) return 3
-  if (/\b(city|street|neon)\b/i.test(line)) return 1
-  return photoSequence[(index + photoSequence.length) % photoSequence.length]
 }
 
 function Disc({ cover }: { cover?: string }) {
@@ -39,13 +27,6 @@ function Disc({ cover }: { cover?: string }) {
       <div className="spindle" />
     </div>
     <div className="pivot"><div className="tonearm"><i /></div></div>
-  </div>
-}
-
-function Print({ photo, children }: { photo: number; children?: React.ReactNode }) {
-  return <div className="instant-print">
-    <div className="exposure"><img src={`/polaroid/${photo}.jpg`} alt="" /></div>
-    {children}
   </div>
 }
 
@@ -64,8 +45,6 @@ function paintWords(
       const crest = still ? 0 : Math.sin(Math.PI * progress)
       el.style.opacity = String(.58 + .42 * reveal)
       el.style.transform = still ? '' : `translateY(${(1-reveal)*.1-crest*.064}em)`
-    } else if (theme === 'polaroid') {
-      el.style.clipPath = `inset(-20% ${105 - reveal * 110}% -20% -5%)`
     } else {
       el.style.opacity = String(.42 + .58 * reveal)
       el.style.transform = still ? '' : `translateY(${(1 - reveal) * .12}em)`
@@ -88,7 +67,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
   const after = phrases[index + 1]
 
   // Fit once per phrase or change of metrics. Reserve room for the next
-  // line, the print border, or the sun without measuring on playback ticks.
+  // line or the sun without measuring on playback ticks.
   useLayoutEffect(() => {
     const stage = root.current!
     const line = stage.querySelector<HTMLElement>('.scene-line')
@@ -96,9 +75,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
     const fit = () => {
       if (!line.isConnected) return
       const portrait = stage.clientWidth < stage.clientHeight * 1.1
-      const height = theme === 'polaroid'
-        ? line.parentElement!.clientHeight * .20
-        : theme === 'koi' ? stage.clientHeight * .37
+      const height = theme === 'koi' ? stage.clientHeight * .37
         : stage.clientHeight * (theme !== 'vinyl' ? .29 : portrait ? .25 : .58)
       line.style.fontSize = ''
       let size = parseFloat(getComputedStyle(line).fontSize)
@@ -119,8 +96,6 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
     const rotor = stage.querySelector<HTMLElement>('.rotor')
     const arm = stage.querySelector<HTMLElement>('.tonearm')
-    const photo = stage.querySelector<HTMLElement>('.instant-print:last-child')
-    const frame = photo?.querySelector('img')
     const line = stage.querySelector<HTMLElement>('.scene-line')
     const words = Array.from(stage.querySelectorAll<HTMLElement>('.scene-word'))
     const duration = Math.max(1, tokens.at(-1)?.endMs ?? 0)
@@ -140,13 +115,7 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
       const span = Math.min(520 / speed, (current.endMs - current.timeMs) * .45)
       const enter = still ? 1 : ease(ramp(time, current.timeMs, span))
       const leave = ramp(time, current.endMs + 700, still ? 1 : 600)
-      if (photo && frame) {
-        const tilt = index % 2 ? 3 : -3
-        photo.style.transform = `translateY(${(enter - 1) * 32}%) rotate(${tilt * (3 - 2 * enter)}deg)`
-        frame.style.opacity = String(.25 + .75 * enter)
-        const zoom = still ? 1 : 1 + .07 * ramp(time, current.timeMs, current.endMs - current.timeMs)
-        frame.style.transform = `scale(${zoom})`
-      } else if (theme === 'koi') {
+      if (theme === 'koi') {
         line.style.transform = still ? '' : `translateY(${(1-enter)*.16}em)`
       } else {
         line.style.transform = `translateY(${(1 - enter) * 24}%)`
@@ -185,11 +154,6 @@ export const RecordScenes = memo(function RecordScenes({ theme, cover, score, cl
         <div className="adjacent">{after?.text}</div>
       </div>
     </>}
-    {theme === 'polaroid' && <div className="album-stack">
-      <Print photo={photograph(phrases, index - 1)} />
-      <Print photo={photograph(phrases, index + 1)} />
-      <Print key={index} photo={photograph(phrases, index)}>{line}</Print>
-    </div>}
-    {theme !== 'vinyl' && theme !== 'polaroid' && line}
+    {theme !== 'vinyl' && line}
   </div>
 })

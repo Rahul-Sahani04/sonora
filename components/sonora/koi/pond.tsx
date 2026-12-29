@@ -3,7 +3,7 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import { activeLineIndex, type PlaybackClock } from '@/lib/playback/clock'
 import { ramp, type Score } from '@/lib/playback/score'
-import type { StageSettings } from '@/lib/playback/stage-settings'
+import type { PondLight, StageSettings } from '@/lib/playback/stage-settings'
 import { drawFish } from './fish'
 import { lily, pad, pondColors, water } from './garden'
 import { pondOrbit } from './swim'
@@ -43,6 +43,41 @@ const pollen = Array.from({ length: 120 }, (_, i) => ({
 }))
 const petal = 'M-8 0 Q-4-6 6-4 L5-1 8 0 Q5 6-8 0'
 
+// A broken reflection on the upper bank. Sample the ripples from playback
+// time so a pause, seek or lighting change never disturbs the swim paths.
+function reflection(c: CanvasRenderingContext2D, light: PondLight, t: number,
+  w: number, h: number, intensity: number) {
+  const { sky, pollen } = pondColors[light]
+  const night = light === 'Night'
+  const evening = light === 'Evening'
+  const size = Math.min(w, h)
+  const radius = size * (night ? .057 : evening ? .074 : .048)
+  c.save()
+  c.translate(w * (evening ? .79 : night ? .62 : .57), h * (evening ? .18 : .14))
+  c.scale(radius, radius)
+  c.globalAlpha = Math.min(1, intensity * .8)
+  const glow = c.createRadialGradient(0, 0, 0, 0, 0, 5)
+  glow.addColorStop(0, pollen)
+  glow.addColorStop(.24, sky + '80')
+  glow.addColorStop(1, sky + '00')
+  c.fillStyle = glow
+  c.fillRect(-5, -5, 10, 10)
+  // Horizontal ribbons of light break apart gradually below the disc.
+  c.fillStyle = night ? '#effaff' : '#fff4c7'
+  for (let i = -20; i <= 60; i++) {
+    const y = i / 20
+    const wave = Math.sin(i * .73 + t * 1.31) * Math.cos(i * .24 - t * .75)
+    const disc = Math.sqrt(Math.max(0, 1 - y * y))
+    const trail = Math.max(0, 1 - y / 3) * Math.max(0, wave) * Math.min(1, Math.max(0, y + .1))
+    const half = disc * (.94 + .09 * wave) + trail * .86
+    if (half <= 0) continue
+    c.globalAlpha = Math.min(1, intensity * (.87 * disc + .91 * trail))
+    const x = wave * (.1 + .23 * Math.max(0, y))
+    c.fillRect(x - half, y, 2 * half, .062 + wave * .021)
+  }
+  c.restore()
+}
+
 interface Props {
   score: Score
   clock: PlaybackClock
@@ -52,10 +87,9 @@ interface Props {
 export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const { pondLight } = settings
-  const inputs = useRef({ settings, score, light: '' })
+  const inputs = useRef({ settings, score })
   useLayoutEffect(() => {
-    const light = getComputedStyle(canvas.current!).getPropertyValue('--signal').trim()
-    inputs.current = { settings, score, light }
+    inputs.current = { settings, score }
   }, [settings, score])
   useLayoutEffect(() => {
     const el = canvas.current!
@@ -65,7 +99,7 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
     const leaves = [0, 1, 2, 3, 4].map(pad).concat(lily())
     const flake = new Path2D(petal)
     const colors = pondColors[pondLight]
-    const moonlit = pondLight === 'Moonlight'
+    const moonlit = pondLight === 'Night'
     let w = 0,
       h = 0,
       size = 0
@@ -84,12 +118,12 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
         ctx.globalAlpha = Math.min(1, t * 12) * (1 - t) ** 2
         ctx.beginPath()
         ctx.ellipse(0, 0, r, r * 0.87, 0, 0, turn)
-        ctx.strokeStyle = '#012d31a6'
+        ctx.strokeStyle = '#070d21a6'
         ctx.lineWidth = 3
         ctx.stroke()
         ctx.beginPath()
         ctx.ellipse(0, -1, r, r * 0.87, 0, 0, turn)
-        ctx.strokeStyle = i === 0 ? '#ffebbaad' : '#98e2d97a'
+        ctx.strokeStyle = i === 0 ? colors.pollen + 'ad' : colors.sky + '7a'
         ctx.lineWidth = 1.25
         ctx.stroke()
       }
@@ -99,7 +133,6 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
       const {
         settings: { motionSpeed, particles, edgeGlow },
         score,
-        light,
       } = inputs.current
       const still = motion.matches
       const t = still ? 0 : (time * motionSpeed) / 1000
@@ -119,6 +152,7 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
         c.fillRect(x - size * 0.46, y - size * 0.46, size * 0.92, size * 0.92)
       }
       c.globalAlpha = 1
+      if (edgeGlow > 0 && pondLight !== 'Day') reflection(c, pondLight, t, w, h, edgeGlow)
       const travel = t * size * 0.131
       const fishSize = size * Math.min(1, 0.74 + (0.21 * w) / h)
       for (const [i, koi] of fish.entries()) {
@@ -155,15 +189,11 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
             c.rotate(j + 2 * fall + 0.6 * age)
             c.scale(k, k * (0.72 + 0.24 * Math.cos(fall * turn)))
             c.globalAlpha = Math.min(1, 2 * fall, 2 * (1 - age), particles)
-            c.fillStyle = '#ffcebe'
+            c.fillStyle = colors.petal
             c.fill(flake)
             c.restore()
           }
         }
-      }
-      if (moonlit) {
-        c.fillStyle = '#14235938'
-        c.fillRect(0, 0, w, h)
       }
       for (const [x, y, d, a, index] of plants) {
         c.save()
@@ -176,6 +206,9 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
         c.drawImage(leaves[index], -r / 2, -r / 2, r, r)
         c.restore()
       }
+      // Cast the same light over the fish, lilies and pads.
+      c.fillStyle = colors.tint
+      c.fillRect(0, 0, w, h)
       for (let i = 0; i < particles * 76; i++) {
         const p = pollen[i]
         const x = (p.x + t * 0.007 + 0.02 * Math.sin(t * 0.38 + p.wave) + 1) % 1
@@ -189,7 +222,7 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
         if (i % 5 === 0) {
           const k = size * (0.0012 + 0.0006 * Math.cos(p.wave))
           c.scale(k, k)
-          c.fillStyle = i % 2 ? '#ffb6ad' : '#ffdfca'
+          c.fillStyle = i % 2 ? colors.petal : colors.pollen
           c.fill(flake)
         } else {
           const r = Math.max(1, size * 0.003)
@@ -200,7 +233,7 @@ export const KoiPond = memo(function KoiPond({ score, clock, settings }: Props) 
             c.fillStyle = glow
             c.fillRect(-6 * r, -6 * r, 12 * r, 12 * r)
           }
-          c.fillStyle = i % 3 ? colors.gold : light
+          c.fillStyle = i % 3 ? colors.pollen : colors.highlight
           c.fillRect(-r, -r, r, r * 1.7)
         }
         c.restore()

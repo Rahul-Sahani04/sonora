@@ -5,15 +5,12 @@
   font-display: swap;
 }
 
-.stage-vinyl .stage-canvas, .stage-polaroid .stage-canvas { display: none; }
+.stage-vinyl .stage-canvas { display: none; }
 .stage-vinyl, .sample-vinyl {
   background:
     radial-gradient(ellipse at 22% 12%, #ffffff12, transparent 57%),
     repeating-linear-gradient(2deg, transparent 0 2px, #08040310 3px 4px),
     linear-gradient(115deg, color-mix(in srgb, var(--signal) 32%, #211815), #160f0f 65%, #080708);
-}
-.stage-polaroid, .sample-polaroid {
-  background: radial-gradient(ellipse at 65% 12%, color-mix(in srgb, var(--signal) 38%, #654b44), #271d23 74%);
 }
 .stage-ocean {
   background: linear-gradient(#061336, #495284 37%, #ffb381 56%, #115879 57%, #030d21);
@@ -141,52 +138,6 @@
 .adjacent:first-child { bottom: calc(100% + 5cqh); }
 .adjacent:last-child { top: calc(100% + 5cqh); }
 
-.scene-polaroid::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(132deg, transparent 0 13%, #08041258 14% 20%);
-  filter: blur(10px);
-}
-.album-stack {
-  width: min(54cqw, 74cqh);
-  aspect-ratio: .88;
-  position: relative;
-  container-type: inline-size;
-}
-.instant-print {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(120deg,#ede6d6,#fffbee 58%,#e5dfcc);
-  box-shadow: 0 1px 1px #fff8 inset, 0 3px 6px #10050955, 0 20px 48px #12060877;
-  padding: 5%;
-  display: grid;
-  grid-template-rows: 75% minmax(0, 1fr);
-}
-.instant-print:first-child { transform: translate(-63%, 7%) rotate(-14deg) scale(.82); }
-.instant-print:nth-child(2) { transform: translate(67%, -3%) rotate(12deg) scale(.86); }
-.exposure { overflow: hidden; background: #e8dec7; position: relative; }
-.exposure img { width: 100%; height: 100%; object-fit: cover; filter: sepia(.17) contrast(.9); }
-.exposure::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(110deg, #ffbd761f, transparent 33%, #47201220);
-  box-shadow: inset 0 0 4cqw #0b091640;
-}
-.instant-print .scene-line {
-  --size: 10cqw;
-  justify-content: center;
-  align-self: center;
-  color: #202333;
-  font-family: Caveat, var(--lyric-font);
-  font-weight: 600;
-  letter-spacing: -.025em;
-  gap: 0 .19em;
-  line-height: .96;
-  margin-top: 4%;
-}
-.instant-print .sounding { text-decoration: underline var(--signal) .06em; text-underline-offset: .08em; }
 .scene-ocean .scene-line {
   --size: min(9cqw, 14cqh);
   font-family: var(--font-instrument), Georgia, serif;
@@ -209,23 +160,11 @@
   .adjacent { font-size: min(4.5cqw, 3cqh); }
   .adjacent:first-child { bottom: calc(100% + 2cqh); }
   .adjacent:last-child { top: calc(100% + 2cqh); }
-  .album-stack { width: min(76cqw, 70cqh); }
-  .instant-print:first-child { transform: translate(-23%, 24%) rotate(-16deg) scale(.85); }
-  .instant-print:nth-child(2) { transform: translate(25%, -22%) rotate(16deg) scale(.85); }
   .scene-ocean .scene-line { --size: min(15cqw, 10cqh); }
 }
 
 .sample-vinyl .platter { width: auto; height: 89%; }
 .sample-vinyl .spindle { width: 5%; }
-.mini-photo {
-  height: 78%;
-  aspect-ratio: .88;
-  transform: rotate(-9deg);
-  border: 4px solid #fff9e9;
-  border-bottom-width: 12px;
-  background: url('/polaroid/0.jpg') center / cover;
-  box-shadow: 4px 0 #ddcfbe, 5px 7px 8px #0007;
-}
 .sample-ocean { background: linear-gradient(#0b1642, #ec917a 54%, #164877 55%, #061338); }
 .sonora-shell:not([data-font=sans]) :is(.scene-ocean, .scene-polaroid) .scene-line {
   font-family: var(--lyric-font);
@@ -267,7 +206,38 @@
 .scene-aurora .sounding { color: color-mix(in srgb, var(--ink-end) 36%, white); }
 
 .stage-koi, .sample-koi { background: radial-gradient(ellipse, #061d24, #18645e); }
+.mode-tools .pond-shortcuts { gap: 3px; padding-right: 4px; }
+.pond-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.pond-option {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  border: 1px solid #ffffff18;
+  background: #ffffff05;
+  color: #d6dce2;
+  font-size: 12px;
+  height: 58px;
+  cursor: pointer;
+}
+.pond-shortcuts .pond-option { width: 32px; height: 34px; background: transparent; border-color: transparent; }
+.pond-option svg { color: var(--pond-color); }
+.pond-option:hover { background: #ffffff12; }
+.pond-option[aria-pressed=true] {
+  border-color: color-mix(in srgb, var(--pond-color) 70%, transparent);
+  color: var(--pond-color);
+  background: color-mix(in srgb, var(--pond-color) 14%, #101119);
+}
+@media (max-width: 370px) {
+  .pond-options { grid-template-columns: repeat(2, 1fr); }
+  .pond-options .pond-option { height: 42px; flex-direction: row; }
+}
 .pond { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* The lyric fit loop must measure the new size immediately, including when
+   the global reduced-motion rule sets a short duration on every property. */
+.scene-koi .scene-line, .scene-koi .scene-word { transition-property: none; }
 .sonora-shell .stage-koi .scene-koi .scene-line {
   --size: min(6.45cqw, 12cqh);
   width: 59%;
@@ -282,7 +252,7 @@
 }
 .scene-koi [data-hero=true] { font-style: italic; }
 .sonora-shell[data-animation=Auto][data-effect=Auto] .scene-koi .sounding {
-  color: color-mix(in srgb, var(--signal) 42%, #fff4bf);
+  color: var(--signal);
 }
 @container (aspect-ratio < 1) {
   .sonora-shell .stage-koi .scene-koi .scene-line { --size: min(10cqw, 7cqh); width: 58%; }

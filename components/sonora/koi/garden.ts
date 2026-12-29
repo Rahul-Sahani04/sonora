@@ -1,12 +1,26 @@
-import type { StageSettings } from '@/lib/playback/stage-settings'
+import type { PondLight } from '@/lib/playback/stage-settings'
 
 const turn = Math.PI * 2
 
+// The lyric sits over deep water. Brighter sky colors catch the ripples at the banks.
 export const pondColors = {
-  Jade: { deep: [5, 28, 36], shallow: [18, 97, 82], sky: '#9bf2c5', gold: '#ffe5a0' },
-  Dusk: { deep: [36, 19, 42], shallow: [151, 70, 54], sky: '#ffae68', gold: '#ffd58a' },
-  Moonlight: { deep: [7, 13, 38], shallow: [34, 63, 108], sky: '#99caff', gold: '#a1faff' },
-}
+  Day: {
+    deep: [4, 39, 49], shallow: [20, 123, 108], sky: '#9bf4da', highlight: '#92ffda',
+    petal: '#ffb1ab', tint: '#03b8a008', pollen: '#fff1ad',
+  },
+  Afternoon: {
+    deep: [11, 38, 45], shallow: [46, 91, 60], sky: '#ffbf50', highlight: '#ffda72',
+    petal: '#ffae75', tint: '#ffab2814', pollen: '#fff5ad',
+  },
+  Evening: {
+    deep: [40, 19, 51], shallow: [107, 47, 74], sky: '#ff8b64', highlight: '#ffa78d',
+    petal: '#ff96b6', tint: '#a831561f', pollen: '#ffd4a3',
+  },
+  Night: {
+    deep: [4, 9, 31], shallow: [24, 55, 108], sky: '#81bfff', highlight: '#99dfff',
+    petal: '#d6c8ff', tint: '#0c1e5c58', pollen: '#a1faff',
+  },
+} as const
 
 function randomFrom(seed: number) {
   return () => {
@@ -23,8 +37,8 @@ function layer(width: number, height: number) {
 }
 
 // Pigment pools and broken reflections are painted once, independent of frame rate.
-export function water(width: number, height: number, light: StageSettings['pondLight']) {
-  const { deep, shallow } = pondColors[light]
+export function water(width: number, height: number, light: PondLight) {
+  const { deep, shallow, sky, pollen } = pondColors[light]
   const random = randomFrom(113)
   const scale = Math.min(1, 940 / Math.max(width, height))
   const c = layer(width * scale, height * scale)
@@ -56,9 +70,12 @@ export function water(width: number, height: number, light: StageSettings['pondL
       const glitter = (random() - 0.5) * 9
       const glint = 16 * Math.max(0, 1 - 16 * Math.abs(curl - 0.5)) * edge
       const i = (x + y * w) * 4
-      img.data[i] = deep[0] + depth * shallow[0] + glitter + glint
-      img.data[i + 1] = deep[1] + depth * shallow[1] + glitter + glint
-      img.data[i + 2] = deep[2] + depth * shallow[2] + glitter + glint
+      // Low sunlight warms one bank, leaving cool shadows across the pond.
+      const sun = depth * Math.max(0, .46 + u * .8 - v + (curl - .5) * .45)
+      const warm = light === 'Afternoon' ? sun : light === 'Evening' ? sun * .86 : 0
+      img.data[i] = deep[0] + depth * shallow[0] + glitter + glint + 155 * warm
+      img.data[i + 1] = deep[1] + depth * shallow[1] + glitter + glint + 52 * warm
+      img.data[i + 2] = deep[2] + depth * shallow[2] + glitter + glint - 29 * warm
       img.data[i + 3] = 255
     }
   c.putImageData(img, 0, 0)
@@ -69,7 +86,7 @@ export function water(width: number, height: number, light: StageSettings['pondL
     c.beginPath()
     c.ellipse(w * 0.5, h * 0.5, w * r, h * (r - 0.025), 0.08, a, a + 0.035 + random() * 0.38)
     c.lineWidth = random() * 1.4
-    c.strokeStyle = i % 8 ? '#78d0b51a' : '#ebc9854a'
+    c.strokeStyle = i % 8 ? sky + '1a' : pollen + '4a'
     c.stroke()
   }
   return c.canvas

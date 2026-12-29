@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_STAGE_SETTINGS, loadStageSettings } from './stage-settings'
+import { DEFAULT_STAGE_SETTINGS, loadStageSettings, pondLights, saveStageSettings } from './stage-settings'
 
 describe('stage settings defaults', () => {
   afterEach(() => {
@@ -52,12 +52,30 @@ describe('stage settings defaults', () => {
     expect(loadStageSettings()).toMatchObject({ theme: 'constellation', ink: null, aurora: null })
   })
 
-  it('restores Koi Pond lighting and falls back to Jade for unknown presets', () => {
-    const stored = { theme: 'koi', pondLight: 'Moonlight', typography: { koi: { animation: 'Karaoke' } } }
+  it('restores Polaroid film and uses Classic for legacy or unknown values', () => {
+    const stored = { theme: 'polaroid', filmStock: 'Mono' }
     vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify(stored) } })
     expect(loadStageSettings()).toMatchObject(stored)
-    stored.pondLight = 'invalid'
-    expect(loadStageSettings()).toMatchObject({ theme: 'koi', pondLight: 'Jade' })
+    stored.filmStock = 'obsolete'
+    expect(loadStageSettings().filmStock).toBe('Classic')
+  })
+
+  it.each(pondLights)('saves and restores %s without changing the accent for other scenes', pondLight => {
+    let saved = ''
+    vi.stubGlobal('window', { localStorage: {
+      setItem: (_key: string, value: string) => { saved = value },
+      getItem: () => saved,
+    } })
+    saveStageSettings({ ...DEFAULT_STAGE_SETTINGS, theme: 'koi', pondLight, accent: 'rose' })
+    expect(loadStageSettings()).toMatchObject({ theme: 'koi', pondLight, accent: 'rose' })
+  })
+
+  it.each([
+    ['Jade', 'Day'], ['Dusk', 'Evening'], ['Moonlight', 'Night'], ['invalid', 'Day'], [undefined, 'Day'],
+  ])('migrates stored pond lighting %s to %s', (pondLight, expected) => {
+    const stored = { theme: 'koi', pondLight, typography: { koi: { animation: 'Karaoke' } } }
+    vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify(stored) } })
+    expect(loadStageSettings()).toMatchObject({ ...stored, pondLight: expected })
   })
 
   it('ignores malformed frame settings', () => {
